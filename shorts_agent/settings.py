@@ -16,7 +16,7 @@ FIELDS = [
     ("NICHE", "Niche", "hidden", "", "hidden"),
     ("GEMINI_API_KEY", "Gemini API key", "secret", "Free key: aistudio.google.com/apikey", "ai"),
     ("GEMINI_MODEL", "AI model", "text", "Example: gemini-3.5-flash-lite", "ai"),
-    ("GEMINI_TTS_MODELS", "Gemini voice models", "text", "Comma separated, tried in order. Empty = gemini-2.5-flash-preview-tts, gemini-2.5-pro-preview-tts", "ai"),
+    ("GEMINI_TTS_MODELS", "Gemini voice models", "text", "Comma separated, tried in order. Empty = gemini-3.1-flash-tts-preview, gemini-2.5-flash-preview-tts", "ai"),
     ("PROJECTS_ROOT", "Folder where videos are saved", "text", "Empty = your home folder / faceless-shorts", "paths"),
     ("FILM_COLD_OPEN", "Cold open (seconds)", "number", "0-4. A flash of the story's key picture with a question before the host appears. 0 = off. Default 2", "adv"),
     ("FILM_LOOP", "Loop ending", "select:1,0", "1 = the last second repeats the opening picture so the video replays into itself (default)", "adv"),

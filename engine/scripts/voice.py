@@ -31,6 +31,29 @@ GOOD = {
 }
 SR = 24000
 
+_DASH = re.compile(r'\s*[\u2012\u2013\u2014\u2015\u2212]+\s*|\s+-+\s+|\s*-{2,}\s*')
+
+
+def speakable(t):
+    """text for the voice only: no hyphen, dash or symbol is read out (script.json and the captions keep their text)"""
+    t = t.replace('\u00a0', ' ').replace('\u2019', "'").replace('\u2018', "'")
+    t = re.sub(r'https?://\S+|www\.\S+', ' ', t, flags=re.I)
+    t = re.sub('[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]', '', t)
+    t = _DASH.sub(', ', t)
+    t = re.sub(r'(?<=\w)[-\u2010\u2011](?=\w)', ' ', t)
+    t = re.sub(r'(?<!\w)-+|-+(?!\w)', ' ', t)
+    t = re.sub(r'\.{2,}|\u2026', '. ', t)
+    t = t.replace('&', ' and ').replace('%', ' percent ')
+    t = re.sub('["\u201c\u201d\u00ab\u00bb]', '', t)
+    t = t.replace('(', ', ').replace(')', ', ').replace(';', ', ').replace(':', ', ')
+    t = re.sub(r'[*_#~^|\\/<>=+@\[\]{}`]', ' ', t)
+    t = re.sub(r'\s+', ' ', t)
+    t = re.sub(r'\s+([,.!?])', r'\1', t)
+    t = re.sub(r',(\s*,)+', ',', t)
+    t = re.sub(r',\s*([.!?])', r'\1', t)
+    t = re.sub(r'([.!?])(\s*[.,])+', r'\1', t)
+    return re.sub(r'^[\s,.]+', '', t).strip()
+
 
 def ensure_models():
     KDIR.mkdir(parents=True, exist_ok=True)
@@ -77,7 +100,7 @@ def main():
     voice = a.voice or S.get('voice', 'am_michael'); speed = a.speed or S.get('speed', 1.0)
     k = Kokoro(str(KDIR / 'kokoro-v1.0.onnx'), str(KDIR / 'voices-v1.0.bin'))
     lang = 'en-gb' if voice.startswith('b') else 'en-us'
-    say = lambda text: trim(np.asarray(k.create(text, voice=voice, speed=speed, lang=lang)[0], dtype=np.float64))
+    say = lambda text: trim(np.asarray(k.create(speakable(text), voice=voice, speed=speed, lang=lang)[0], dtype=np.float64))
     # group the lines into whole sentences (a line ending in . ? ! closes one; "break": true forces a close)
     groups, cur = [], []
     for i, ln in enumerate(S['lines']):
@@ -112,3 +135,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+

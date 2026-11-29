@@ -27,9 +27,10 @@ from pydantic import BaseModel
 
 from . import brand, llm
 from .config import REPO
+from .speech_text import speakable
 
 RATE = 24000
-DEFAULT_MODELS = "gemini-2.5-flash-preview-tts,gemini-2.5-pro-preview-tts"
+DEFAULT_MODELS = "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts"
 MAX_TOTAL = 56.5                                   # seconds: qa.py rejects videos over 58 s
 ASSETS = REPO / "brand" / "assets"
 
@@ -50,6 +51,12 @@ SAMPLE_TEXT = "In eighteen sixty-nine, workers digging a well found a giant ston
 # narrator emotion -> the mood a person on screen shows (the storyboard director and the host's intro use it)
 MOOD_FOR = {"curious": "think", "excited": "happy", "shocked": "shock", "amused": "laugh", "tense": "worried", "awe": "happy", "mocking": "smug",
             "warm": "happy", "serious": "neutral", "triumphant": "proud", "sad": "sad", "deadpan": "tired"}
+
+# Gemini 3.1 Flash TTS understands [audio tags] written in the text: the emotion and pace of every line, spoken by the voice and never read out.
+# Older models would read the brackets aloud, so tags go only to a "3.1" model. VOICE_TAGS=0 turns them off.
+TAG_WORDS = {"curious": "curious", "excited": "excited", "shocked": "shocked", "amused": "amused", "tense": "tense", "awe": "amazed", "mocking": "mocking",
+             "warm": "warmly", "serious": "serious", "triumphant": "triumphant", "sad": "sad", "deadpan": "deadpan"}
+PACE_WORDS = {"slow": "slowly", "fast": "fast"}
 
 
 class LineDirection(BaseModel):
@@ -134,6 +141,24 @@ def make_plan(script: dict, direct: bool, intensity: str) -> tuple[VoicePlan, bo
         return default_plan(lines), False
 
 
+def uses_tags(model: str) -> bool:
+    return "3.1" in model and os.getenv("VOICE_TAGS", "1").strip().lower() not in ("0", "false", "no")
+
+
+def tagged(plan: VoicePlan, idxs: list[int], lines: list[str]) -> str:
+    """The scene's text with an [emotion] / [pace] tag in front of every line where the direction changes."""
+    by = {d.i: d for d in plan.lines}
+    out, last = [], None
+    for i in idxs:
+        d, text = by[i], lines[i]
+        if (d.emotion, d.pace) != last:
+            tags = [TAG_WORDS.get(d.emotion, d.emotion)] + ([PACE_WORDS[d.pace]] if d.pace in PACE_WORDS else [])
+            text = "".join(f"[{t}] " for t in tags) + text
+        last = (d.emotion, d.pace)
+        out.append(text)
+    return " ".join(out)
+
+
 # ───────────── scenes ─────────────
 def sentences(lines: list[str]) -> list[list[int]]:
     """Group the lines into whole sentences: a scene is never cut in the middle of one."""
@@ -176,11 +201,12 @@ def direction_for(plan: VoicePlan, idxs: list[int], intensity: str) -> str:
             f"pace {pace}, brisk Shorts narration. Line by line: {notes}")
 
 
-def prompt_for(persona: str, direction: str, text: str, simple: bool = False) -> str:
+def prompt_for(persona: str, direction: str, text: str, simple: bool = False, tags: bool = False) -> str:
     if simple:
         return f"Say this naturally, with real feeling, like a storyteller: {text}"
+    note = " Words in [square brackets] are acting directions for you: act them, never say them." if tags else ""
     return (f"You are voicing {persona}.\nPerformance for this part: {direction}\n"
-            "Speak ONLY the words of the transcript below, exactly as written. Do not read these instructions.\n\nTranscript:\n" + text)
+            "Speak ONLY the words of the transcript below, exactly as written. Do not read these instructions." + note + "\n\nTranscript:\n" + text)
 
 
 # ───────────── Gemini TTS ─────────────
@@ -222,7 +248,7 @@ def tts_call(model: str, prompt: str, voice: str) -> bytes:
     return data
 
 
-def synth(prompt_full: str, prompt_simple: str, voice: str, expected: float) -> bytes:
+def synth(prompt_full: str, prompt_simple: str, voice: str, expected: float, prompt_tagged: str | None = None) -> bytes:
     models = [m.strip() for m in (os.getenv("GEMINI_TTS_MODELS") or os.getenv("GEMINI_TTS_MODEL") or DEFAULT_MODELS).split(",") if m.strip()]
     last: Exception | None = None
     dead: set[str] = set()
@@ -237,7 +263,11 @@ def synth(prompt_full: str, prompt_simple: str, voice: str, expected: float) -> 
                 dead.add(spec)
                 continue
             try:
-                pcm = tts_call(spec, prompt_full if attempt == 0 else prompt_simple, voice)
+                if attempt == 0:
+                    prompt = prompt_tagged if (prompt_tagged and uses_tags(spec)) else prompt_full
+                else:
+                    prompt = prompt_simple                      # a retry never uses tags
+                pcm = tts_call(spec, prompt, voice)
             except llm.Skip:
                 raise
             except Exception as e:
@@ -318,11 +348,13 @@ def synthesize(project: Path) -> float:
     cut = scenes(plan, lines, max_scenes)
     print(f"[voice] actor {s['voice']}, {len(cut)} scene(s), directed by {'the AI voice director' if directed else 'rules'}, intensity {s['intensity']}")
     pcm = silence(float(script.get("lead", 0.3)))
+    spoken = [speakable(t) for t in lines]                 # no hyphen, dash or symbol is read out; script.json and the captions keep their own text
     for k, idxs in enumerate(cut):
-        text = " ".join(lines[i] for i in idxs)
+        text = " ".join(spoken[i] for i in idxs)
         words = len(text.split())
         d = direction_for(plan, idxs, s["intensity"])
-        audio = trim(synth(prompt_for(s["persona"], d, text), prompt_for(s["persona"], d, text, simple=True), s["voice"], words / 2.8))
+        audio = trim(synth(prompt_for(s["persona"], d, text), prompt_for(s["persona"], d, text, simple=True), s["voice"], words / 2.8,
+                           prompt_for(s["persona"], d, tagged(plan, idxs, spoken), tags=True)))
         print(f"[voice] scene {k + 1}/{len(cut)}: lines {idxs[0]}-{idxs[-1]}, {len(audio) / 2 / RATE:.1f} s")
         pcm += audio + silence(float(script.get("gap", 0.18)) + (0.12 if k < len(cut) - 1 else 0))
     pcm += silence(float(script.get("outro", 1.2)))
@@ -354,7 +386,8 @@ def sample(name: str, persona: str | None = None, intensity: str | None = None) 
     s = settings()
     persona, intensity = persona or s["persona"], intensity or s["intensity"]
     d = f"{INTENSITY[intensity]}. Feelings in order: curious, then tense, then amused. Pace normal, brisk Shorts narration."
-    pcm = synth(prompt_for(persona, d, SAMPLE_TEXT), prompt_for(persona, d, SAMPLE_TEXT, simple=True), name, len(SAMPLE_TEXT.split()) / 2.8)
+    text = speakable(SAMPLE_TEXT)
+    pcm = synth(prompt_for(persona, d, text), prompt_for(persona, d, text, simple=True), name, len(text.split()) / 2.8)
     ASSETS.mkdir(parents=True, exist_ok=True)
     out = ASSETS / f"gemini_{name}.wav"
     write_wav(out, trim(pcm))
@@ -376,3 +409,4 @@ if __name__ == "__main__":
         print(f"done in {synthesize(Path(a[1])):.0f} s")
     else:
         print("usage: python -m shorts_agent.gemini_voice voices | audition [Voice ...] | project <folder>")
+
