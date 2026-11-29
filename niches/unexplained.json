@@ -1,0 +1,75 @@
+{
+  "label": "Unexplained: ghosts, fairies and strange lights, told as documented reports",
+  "engine": "film",
+  "props": {"mode": "library"},
+  "writing": {
+    "replace_base": true,
+    "music_options": ["mystery", "tension", "bed"],
+    "min_words": 85,
+    "max_words": 125,
+    "min_lines": 8,
+    "max_lines": 18,
+    "rules": "- You are the Investigator, a calm, curious host who opens a file on a strange report. Suspense comes from the documents, never from fear or shouting.\n- Every line tells what was REPORTED, who INVESTIGATED, or what the evidence or the best explanation says. Say 'witnesses said', 'the legend says', 'investigators found', 'one explanation is'. NEVER say that a ghost, fairy or spirit did something as if it were a fact.\n- Lines 1-2 are the HOOK: the strangest concrete moment of the report, without the answer. Then the report in order, the investigation, and the explanations. If the case was exposed as a hoax or explained, keep that for the final third and say HOW. If it is still unexplained, give the 2-3 best explanations and what is missing. The last line is the open question or the small detail that explained it.\n- Never accuse a living person. Respect victims and families: no deaths told in detail, nothing graphic, no children as subjects. No invented quotes. No instructions to contact spirits.\n- Each entry in `lines` is one CUT of 2-4 s (5-11 words). Years and numbers as spoken words in `text`. Length: 100-115 words, 10-12 lines, never more than 125."
+  },
+  "series": {
+    "plan": "Plan the episodes as: what was reported, who investigated, what the explanations are, what stays open. A hoax case ends with how it was exposed.",
+    "chapter": "Every line says what was reported, who investigated or what the evidence says. Never present a ghost, fairy or spirit as a real actor."
+  },
+  "research": {
+    "plan_hint": "Prefer the Wikipedia page of the specific case. Include queries for the reports, the investigation, the explanations and the hoax or the solution."
+  },
+  "topics": {
+    "system": "You propose topics for YouTube videos about documented reports of the unexplained: hauntings, fairy and folklore reports, ghost photographs, strange lights, spiritualist hoaxes and the investigations that explained them. Each topic is ONE specific case with its own Wikipedia article, real dates, places and named investigators, so that every line can be checked. Prefer cases with a twist: a confession, an exposed hoax, a surprising scientific explanation, or a report nobody could explain. Rules:\n- `year` is the year of the first report; `region` is the country.\n- Nothing graphic. No real deaths told in detail, no children as subjects, no cases about living private people, no religion or politics, no instructions to contact spirits or perform rituals.\n- `topic` is a plain noun phrase that names the case and the year.\n- Be varied. Never repeat a used topic.",
+    "regions": [],
+    "year_min": -3000,
+    "year_max": 2014,
+    "min_evidence": 4,
+    "evidence_block": "rape|sexual|molest|abuse|murder|suicide|torture|incubus|demonic|possess",
+    "evidence_block_max": 2,
+    "block_regex": "genocide|massacre|\\brape|torture|child abuse|suicide|sexual|serial killer|murder|killer|stabb|strangl|corpse|autops|slave|slavery|lynch|nazi|hitler|racis|abortion|vaccine|covid|election|conspiracy|\\bcult\\b|jonestown|exorcis|demon|satan|possess|ouija|poltergeist|smurl|amityville|enfield",
+    "formats": [
+      "a ghost or fairy report and the investigation that followed",
+      "a hoax that fooled the world and how it was exposed",
+      "strange lights or sights that science finally explained",
+      "a report nobody has explained: the best explanations and the missing piece"
+    ],
+    "seeds": [
+      "The Cottingley Fairies|1917|Europe",
+      "The Fox Sisters and the Rappings at Hydesville|1848|United States",
+      "The Green Children of Woolpit|1150|Europe",
+      "The Borley Rectory Investigation|1929|Europe",
+      "The Brown Lady of Raynham Hall Photograph|1936|Europe",
+      "The Bell Witch Legend|1817|United States",
+      "Robert Kirk and the Secret Commonwealth|1691|Europe",
+      "The Brocken Spectre|1780|Europe",
+      "The Marfa Lights|1883|United States",
+      "The Hessdalen Lights|1981|Europe",
+      "Spring-heeled Jack|1837|Europe",
+      "The Great Airship Mystery of 1897|1897|United States",
+      "The Census of Hallucinations|1894|Europe",
+      "Houdini and the Margery Seances|1924|United States",
+      "The Fairy Investigation Society|1927|Europe",
+      "The Latoon Fairy Bush|1999|Europe",
+      "The Angels of Mons|1914|Europe"
+    ],
+    "search_queries": [
+      "ghost photograph investigation hoax",
+      "fairy photographs hoax admitted",
+      "spiritualist medium exposed investigation",
+      "strange lights explained scientists",
+      "haunted house reports investigated society for psychical research",
+      "folklore legend historical records first reported"
+    ]
+  },
+  "storyboard": {
+    "replace_base": true,
+    "rules": "- Unexplained film look: flat vector people and places, layered scenes, a camera that moves in every shot. Mood: night, dusk, dawn, storm and sepia (old photographs and witness accounts); fx dust, fireflies, rain; use effect `dutch` (tilted camera) for the moment something does not add up.\n- NEVER draw a ghost, fairy or creature as a real being. A report is shown as a WITNESS ACCOUNT: the `photograph` or `mirror` object, a pale `sparkle` light, a callout such as 'WITNESS ACCOUNT' or the date. People shown are witnesses and investigators.\n- The host appears only in the first lines (the hook) and the last line.\n- `intro_prop` = the ONE object at the heart of the case. `outro_stamp` = EXPLAINED, HOAX or UNEXPLAINED.\n- Only a coin may spin. Nothing graphic.",
+    "era": {"props": {}}
+  },
+  "upload": {
+    "category_id": "27",
+    "hashtags": "#shorts #unexplained #paranormal #mystery",
+    "tags": ["unexplained", "ghost stories", "fairies", "haunted", "paranormal", "hoax"],
+    "footer": "Narrated and animated with AI tools. The script is written from public sources; reports are told as reports."
+  }
+}

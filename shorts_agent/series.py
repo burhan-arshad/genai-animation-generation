@@ -1,8 +1,8 @@
 """Mystery series: ONE real case told as a mini-series of long episodes (about 7 minutes each, the same cast and objects in every episode,
 every episode ends on a real open question and the next one starts with 'previously').
   plan    : research -> the series plan (cast, places, episodes with their reveals and cliffhanger) -> one job per episode (kind 'episode')
-  episode : chapter plan -> every chapter written from ITS evidence (small AI calls) -> the usual line-by-line fact-check -> voice
-  film    : one scene card per chapter (AI) -> code turns the cards into shots, with the series cast and objects -> the film engine
+  episode : chapter plan -> every chapter written from ITS OWN evidence (small AI calls, filler is removed by code) -> chapter-by-chapter fact-check -> voice
+  film    : every chapter is split into 2-4 scenes (AI) -> code turns the scenes into shots with the series cast and objects -> the film engine
   python -m shorts_agent.series plan --topic "The Mary Celeste Abandonment (1872)" [--eps 3]     |     list"""
 from __future__ import annotations
 
@@ -18,13 +18,13 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from . import brand, filmboard as F, hooks, store, styles
+from . import brand, filmboard as F, hooks, niche, store, styles
 from .config import SKILL_DIR
 from .director import Timing
 from .gemini_voice import load_plan
 from .linecheck import ungrounded_names
 from .llm import BudgetExceeded, generate_structured
-from .retrieval import wikipedia_facts
+from .retrieval import collect_evidence, wikipedia_facts
 from .schemas import Line, ScriptDraft, speak_numbers, to_script_json
 from .topicgate import evidence_ok
 
@@ -35,15 +35,16 @@ def cfg() -> dict:
             return max(lo, min(hi, int(os.getenv(k) or d)))
         except ValueError:
             return d
-    return {"eps": num("SERIES_EPS", 3, 2, 6), "minutes": num("SERIES_MINUTES", 7, 3, 12), "wide": os.getenv("SERIES_WIDE", "0") == "1"}
+    return {"eps": num("SERIES_EPS", 3, 2, 6), "minutes": num("SERIES_MINUTES", 7, 3, 12), "wide": os.getenv("SERIES_WIDE", "1") == "1",
+            "voice": (os.getenv("SERIES_VOICE") or "kokoro").strip().lower()}
 
 
 @contextmanager
 def episode_env():
-    """The settings that make the usual stages work for a long episode (no speed-up of the voice, more shots, other duration limits)."""
+    """The settings that make the usual stages work for a long episode (no speed-up of the voice, more shots, other duration limits, the local voice)."""
     c = cfg()
-    want = {"VOICE_MAX_SECONDS": "0", "VOICE_SEGMENTS": "8", "FILM_MAX_SHOTS": "220", "QA_MIN_DUR": "190", "QA_MAX_DUR": str(c["minutes"] * 120),
-            "LONGFORM_WIDE": "1" if c["wide"] else "0"}
+    want = {"VOICE_MAX_SECONDS": "0", "VOICE_SEGMENTS": "8", "FILM_MAX_SHOTS": "260", "QA_MIN_DUR": "190", "QA_MAX_DUR": str(c["minutes"] * 120),
+            "LONGFORM_WIDE": "1" if c["wide"] else "0", "VOICE_ENGINE": "gemini" if c["voice"] == "gemini" else "kokoro"}
     old = {k: os.environ.get(k) for k in want}
     os.environ.update(want)
     try:
@@ -54,6 +55,15 @@ def episode_env():
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def niche_rules(key: str) -> str:
+    try:
+        st = styles.active()
+        n = niche.load(st.niche) if st.niche else {}
+    except Exception:
+        return ""
+    return str((n.get("series") or {}).get(key, ""))
 
 
 def get_series(sid) -> dict | None:
@@ -67,6 +77,18 @@ def bible_of(job: dict) -> dict:
 
 def _toks(s: str) -> set[str]:
     return set(re.findall(r"[a-z]{4,}|\d{3,}", s.lower()))
+
+
+def _stems(s: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", s.lower())} | set(re.findall(r"\d{3,}", s))
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\W+", " ", s.lower()).strip()
+
+
+def _slug(s: str, default: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(s).lower()).strip("_")[:16] or default
 
 
 def known_objects() -> set[str]:
@@ -101,9 +123,9 @@ class SeriesPlan(BaseModel):
 PLAN_SYSTEM = """You plan a mini-series about ONE real mystery for a YouTube channel. Each episode is a 7-minute animated film told by a calm investigator host.
 Use ONLY the evidence you are given (ids E1, E2...). Invent no event, person, date or number.
 Return: title (3-6 words, no colon), logline (one sentence), place (short, e.g. 'North Atlantic'), date (e.g. '1872'), key_object (ONE object at the heart of the case, from the object list),
-sets (2-4 recurring places: id lowercase letters, kind @KINDS@, time @TIMES@, sign a short name, deck true for a ship deck, dress = scenery from the object list),
-cast (3-5 recurring people WITH a look: only people the evidence names, or plain roles such as 'the captain' or 'an inspector'; id lowercase letters; `role` = who they are in the story),
-episodes (exactly @N@): title (2-5 words), summary (2 sentences), reveals (2-4 things the viewer learns, each stated in the evidence), cliffhanger (the REAL open question the episode ends on; the last episode ends on the best question that is still open), evidence (6-12 ids the episode may use).
+sets (2-4 recurring places: id = a readable word of 4-14 letters such as 'deck' or 'pitsite', kind @KINDS@, time @TIMES@, sign a short name, deck true for a ship deck, dress = scenery from the object list),
+cast (3-5 recurring people WITH a look: only people the evidence names, or plain roles such as 'the captain' or 'an inspector'; id = a readable word of 4-14 letters such as 'captain' or 'surveyor', NEVER a single letter; `role` = who they are in the story),
+episodes (exactly @N@): title (2-5 words), summary (2 sentences), reveals (2-4 things the viewer learns, each stated in the evidence), cliffhanger (the REAL open question the episode ends on; the last episode ends on the best question that is still open), evidence (8-14 ids the episode may use).
 Order the episodes so that each one answers a question and raises the next. Nothing graphic. No supernatural events: a legend may appear only as 'people said'.
 look: body, hatCol, neckCol, hair as #RRGGBB; pattern @PAT@; hat @HATS@; neck @NECKS@; extra any of @EXTRAS@; hairStyle @HAIRS@; skin one of @SKINS@; dress true for a woman's dress; kid true for a child. Clothes fit the era, clearly different colours per person.
 Objects: @OBJS@."""
@@ -111,36 +133,37 @@ Objects: @OBJS@."""
 
 def plan_system(eps: int) -> str:
     rep = {"@N@": str(eps), "@PAT@": ", ".join(F.PATTERNS), "@HATS@": ", ".join(F.HATS), "@NECKS@": ", ".join(F.NECKS), "@EXTRAS@": ", ".join(F.EXTRAS),
-           "@HAIRS@": ", ".join(F.HAIRS), "@SKINS@": ", ".join(F.SKINS), "@KINDS@": ", ".join(F.SET_KINDS), "@TIMES@": ", ".join(F.TIMES),
+           "@HAIRS@": ", ".join(F.HAIRS), "@SKINS@": ", ".join(F.SKINS), "@KINDS@": ", ".join(k for k in F.SET_KINDS if k not in ("map", "card")), "@TIMES@": ", ".join(F.TIMES),
            "@OBJS@": ", ".join(F.PROPS + sorted(F.EXTRA_PROPS))}
     s = PLAN_SYSTEM
     for k, v in rep.items():
         s = s.replace(k, v)
-    return s
+    extra = niche_rules("plan")
+    return s + (("\n" + extra) if extra else "")
 
 
 def gather(topic: str) -> list[dict]:
-    """About 36 evidence paragraphs from several Wikipedia pages, interleaved so that every page is represented."""
+    """About 70 evidence paragraphs from several Wikipedia pages, interleaved so that every page is represented."""
     from .script_agent import Plan, interleave, plan_system as research_system
     plan = generate_structured(f"Topic: {topic}", Plan, task="research", temperature=0.2,
                                system=research_system() + "\nReturn 5 queries: the case itself, the discovery, the investigation, the theories, the aftermath or solution.")
     seen, items = set(), []
-    for q in ([topic] + plan.queries)[:7]:
+    for q in ([topic] + plan.queries)[:8]:
         for ev in wikipedia_facts(q, pages=3, max_chars=900):
             k = (ev["url"], ev["text"][:60])
             if k not in seen:
                 seen.add(k)
                 items.append(ev)
-    items = interleave(items)[:int(os.getenv("SERIES_EVIDENCE", "36") or 36)]
+    items = interleave(items)[:int(os.getenv("SERIES_EVIDENCE", "70") or 70)]
     for i, ev in enumerate(items, 1):
         ev["id"] = f"E{i}"
     ok, score = evidence_ok(topic, items)
-    if not ok or len(items) < 12:
+    if not ok or len(items) < 16:
         raise RuntimeError(f"Not enough research for a series about '{topic}' ({len(items)} paragraphs, match {score:.0%}): choose a case with more documents.")
     return items
 
 
-def supplement(ep: EpPlan, items: list[dict], k: int = 10) -> None:
+def supplement(ep: EpPlan, items: list[dict], k: int = 14) -> None:
     have = list(ep.evidence)
     q = _toks(ep.title + " " + ep.summary + " " + " ".join(ep.reveals))
     rest = sorted((e for e in items if e["id"] not in have), key=lambda e: -len(q & _toks(e["text"])))
@@ -154,10 +177,16 @@ def fix_plan(plan: SeriesPlan, items: list[dict], eps: int) -> list[str]:
         problems.append("write at least 2 episodes")
     seen, cast = set(), []
     for m in plan.cast:
-        m.look.id = F._id(m.look.id)
-        if m.look.id and m.look.id not in seen and m.look.id not in ("hero", "host"):
-            seen.add(m.look.id)
-            cast.append(m)
+        cid = F._id(m.look.id)
+        if cid in ("host", "hero") or not cid:
+            continue
+        if len(cid) < 3:                                              # 'i', 'h': a readable id from the role
+            cid = _slug(m.role.replace("the ", ""), f"person{len(cast) + 1}")
+        while cid in seen:
+            cid += "2"
+        seen.add(cid)
+        m.look.id = cid
+        cast.append(m)
     plan.cast = cast[:6]
     if len(plan.cast) < 2:
         problems.append("write at least 2 recurring characters with different ids")
@@ -168,9 +197,14 @@ def fix_plan(plan: SeriesPlan, items: list[dict], eps: int) -> list[str]:
         supplement(ep, items)
     sets, seen_s = [], set()
     for s in plan.sets:
-        s.id = F._id(s.id)
-        if s.id and s.id not in seen_s and s.id != "study":
-            seen_s.add(s.id)
+        if s.kind in ("map", "card", "study"):
+            s.kind = "field"
+        sid = F._id(s.id)
+        if len(sid) < 3:
+            sid = _slug(s.sign or s.kind, f"place{len(sets) + 1}")
+        if sid and sid not in seen_s and sid != "study":
+            seen_s.add(sid)
+            s.id = sid
             sets.append(s)
     plan.sets = sets[:4] or [F.SetDef(id="main", kind="field", time="day", sign="", deck=False, dress=[])]
     return problems
@@ -195,7 +229,11 @@ def create_series(topic: str, eps: int | None = None, source: str = "") -> int:
     if len(topic) < 8:
         raise ValueError("the topic is too short")
     items = gather(topic)
-    plan = make_plan(topic, items, eps or c["eps"])
+    want = eps or c["eps"]
+    n_eps = max(2, min(want, len(items) // 14))                     # an episode needs about 14 paragraphs of evidence
+    if n_eps < want:
+        print(f"[series] the research holds {len(items)} paragraphs: {n_eps} episodes instead of {want}")
+    plan = make_plan(topic, items, n_eps)
     bible = {"title": plan.title.strip()[:60], "logline": plan.logline.strip(), "place": plan.place.strip()[:18], "date": plan.date.strip()[:14],
              "key_object": plan.key_object, "sets": [s.model_dump() for s in plan.sets],
              "cast": [{"role": m.role.strip()[:60], "look": m.look.model_dump()} for m in plan.cast],
@@ -235,13 +273,15 @@ class ChapterText(BaseModel):
 
 
 CH_SYSTEM = """You split ONE episode of a real-mystery series into chapters. You get the episode plan and its evidence (ids E1...).
-Return exactly @K@ chapters in story order: title (2-4 words), purpose (one sentence: what the viewer learns or feels), evidence (2-4 ids of the episode evidence that state it; use each id in one chapter when possible).
+Return exactly @K@ chapters in story order: title (2-4 words), purpose (one sentence: what the viewer learns or feels), evidence (3-5 ids of the episode evidence that state it; an id may be used in more than one chapter).
 Chapter 1 is the cold open: the strangest concrete moment of this episode, then the recap. The last chapter gives the last reveal and ends on the cliffhanger. The middle chapters tell the reveals in order and raise one question each."""
 
 EP_SYSTEM = """You write one chapter of an episode of a real-mystery documentary series, narrated by a calm, curious investigator. Hushed storyteller tone: the suspense comes from the facts, never from shouting.
 Use ONLY facts stated in the EVIDENCE of this chapter. Each line lists the evidence ids that state its facts (`evidence`) and every number or year it speaks, as digits, in `numbers`; in `text` write numbers as spoken words.
-Each line is one spoken CUT of 6-13 words. Never state a theory as fact: say 'investigators believed' or 'one theory says'. Never accuse a living person or anyone who was never convicted.
-Respect victims: nothing graphic. No invented quotes, dialogue, thoughts or feelings of real people. No supernatural events. Never start a line with a year. Short spoken sentences, no filler."""
+Each line is one spoken CUT of 6-14 words. EVERY line states at least one concrete fact from the evidence: a name, a place, a date, a number, an object or an event, or what a source reports.
+NO FILLER: no lines about the mood, about the mystery 'continuing', 'fascinating researchers', tourism, nature or 'the legend lives on'. No two lines may say the same thing. If the evidence does not hold enough facts for the requested length, write FEWER lines: short and true beats long and padded.
+Link lines with But, Then or Until only when the facts really turn. Never state a theory as fact: say 'investigators believed' or 'one theory says'. Never accuse a living person or anyone who was never convicted.
+Respect victims: nothing graphic. No invented quotes, dialogue, thoughts or feelings of real people. No supernatural events. Never start a line with a year. Short spoken sentences."""
 
 
 def default_chapters(ep: dict, k: int) -> list[dict]:
@@ -274,7 +314,32 @@ def plan_chapters(b: dict, n: int, ev: dict, k: int) -> list[dict]:
     return default_chapters(ep, k)
 
 
-def write_chapter(b: dict, n: int, ci: int, k: int, card: dict, ev: dict, prev: list[str], recap: str, nxt: str, words: int, blob: str) -> list[dict]:
+def episode_evidence(b: dict, ep: dict, cards: list[dict], ev: dict) -> dict:
+    """More paragraphs for EVERY chapter: Wikipedia, ranked by what the chapter is about (only HTTP, no AI tokens). New ids start at E1001."""
+    by_key = {(e["url"], e["text"][:60]): i for i, e in ev.items()}
+    extra, nid = {}, 1000
+    for c in cards:
+        try:
+            found = collect_evidence(f"{ep['title']} {c['title']} {c['purpose']}", [b["topic"], f"{b['title']} {c['title']}"], cap=6)
+        except Exception as e:
+            print(f"[series] extra research failed ({type(e).__name__}): the chapter uses the planned paragraphs only")
+            found = []
+        ids = []
+        for f in found:
+            k = (f["url"], f["text"][:60])
+            if k in by_key:
+                ids.append(by_key[k])
+                continue
+            nid += 1
+            item = {**f, "id": f"E{nid}"}
+            by_key[k] = item["id"]
+            extra[item["id"]] = item
+            ids.append(item["id"])
+        c["evidence"] = list(dict.fromkeys(c["evidence"] + ids))[:10]
+    return extra
+
+
+def write_chapter(b: dict, n: int, ci: int, k: int, card: dict, ev: dict, prev: list[str], recap: str, nxt: str, words: int, blob: str, used: set) -> list[dict]:
     ep, eps_n = b["episodes"][n - 1], len(b["episodes"])
     if ci == 0:
         role = ("COLD OPEN. The first two lines are the HOOK: 3-10 words each, start inside the strangest concrete moment (an object, a place, a number) with a contradiction; "
@@ -284,19 +349,20 @@ def write_chapter(b: dict, n: int, ci: int, k: int, card: dict, ev: dict, prev: 
         role = (f"FINAL CHAPTER. Tell this last reveal, then close on this open question in the narrator's words: {ep['cliffhanger']}. "
                 + (f"The last line is short, unfinished and points to {nxt}." if nxt else "The last line leaves the viewer with the biggest question that is still open."))
     else:
-        role = "Tell this part of the story in order, one picture per line, with a turn (But, Then, Until) every 2-3 lines."
-    paras = "\n".join(f"{i} [{ev[i]['title']}]\n{ev[i]['text'][:600]}" for i in card["evidence"] if i in ev)
+        role = "Tell this part of the story in order, one picture per line."
+    paras = "\n".join(f"{i} [{ev[i]['title']}]\n{ev[i]['text'][:650]}" for i in card["evidence"] if i in ev)
     before = ("The chapter before ended with: " + " / ".join(prev) + "\n") if prev else ""
+    rules = niche_rules("chapter")
     base = (f"SERIES: {b['title']} ({b['logline']})\nEPISODE {n} of {eps_n}: {ep['title']}\nCHAPTER {ci + 1} of {k}: {card['title']}: {card['purpose']}\n{role}\n"
-            f"Write about {words} words ({max(6, words // 11)}-{max(8, words // 8)} lines).\n{before}\nEVIDENCE:\n{paras}\n\nWrite the chapter.")
+            f"Write up to {words} words ({max(6, words // 14)}-{max(8, words // 9)} lines); fewer if the evidence has fewer facts.\n{rules}\n{before}\nEVIDENCE:\n{paras}\n\nWrite the chapter.")
     prompt, kept = base, []
     for attempt in range(2):
         out = generate_structured(prompt, ChapterText, system=EP_SYSTEM, temperature=0.7, task="script")
-        kept, problems = [], []
+        kept, problems, here = [], [], set()
         for cl in out.lines:
             text = speak_numbers(cl.text).strip()
             ids = [e for e in dict.fromkeys(cl.evidence) if e in ev]
-            if not text or len(text.split()) > 22:
+            if not text or len(text.split()) > 22 or _norm(text) in used or _norm(text) in here:
                 continue
             bad = []
             if not ids:
@@ -307,18 +373,22 @@ def write_chapter(b: dict, n: int, ci: int, k: int, card: dict, ev: dict, prev: 
                     n2 = num.replace(",", "").strip()
                     if n2 and not re.search(rf"(?<!\d){re.escape(n2)}(?!\d)", cited):
                         bad.append(f"the number {num} is not in the cited evidence")
+                if len(_stems(text) & _stems(cited)) < 2:
+                    bad.append("it shares almost no words with its evidence (filler)")
             names = ungrounded_names(text, blob)
             if names:
                 bad.append("name not in the evidence: " + ", ".join(names))
             if bad:
                 problems.append(f"'{text[:50]}': {'; '.join(bad)}")
             else:
+                here.add(_norm(text))
                 kept.append({"text": text, "evidence": ids, "numbers": list(cl.numbers)})
-        if len(kept) >= 4 and (not problems or attempt == 1):
+        if len(kept) >= 4 and (len(problems) <= 2 or attempt == 1):
             break
-        prompt = base + "\n\nYour previous chapter had these problems; fix them and return the whole chapter:\n- " + "\n- ".join(problems[:8] or ["write at least 6 lines"])
+        prompt = base + "\n\nYour previous chapter had these problems; fix them (drop filler, never invent) and return the whole chapter:\n- " + "\n- ".join(problems[:8] or ["write at least 6 lines"])
     if len(kept) < 3:
         raise RuntimeError(f"chapter {ci + 1} of episode {n} could not be written from its evidence")
+    used |= {_norm(g["text"]) for g in kept}
     return kept
 
 
@@ -346,27 +416,30 @@ def write_episode(job: dict, project: Path) -> None:
     n, eps_n = int(job["ep_no"]), len(b["episodes"])
     ep = b["episodes"][n - 1]
     ev = {e["id"]: e for e in b["evidence"]}
-    k = max(4, min(8, round(b["minutes"] * 0.75)))
-    words = int(b["minutes"] * 140)
+    k = max(5, min(9, b["minutes"]))
+    words = int(b["minutes"] * 175)
     cards = plan_chapters(b, n, ev, k)
     k = len(cards)
-    blob = (" ".join(ev[i]["text"] + " " + ev[i]["title"] for i in ep["evidence"] if i in ev) + " "
+    extra = episode_evidence(b, ep, cards, ev)
+    ev.update(extra)
+    ids = set(ep["evidence"]) | set(extra) | {i for c in cards for i in c["evidence"]}
+    blob = (" ".join(ev[i]["text"] + " " + ev[i]["title"] for i in ids if i in ev) + " "
             + " ".join([b["title"], b["place"], b["date"], b["logline"], ep["title"], ep["summary"], " ".join(ep["reveals"]), ep["cliffhanger"]]
                        + [m["look"]["id"].replace("_", " ") + " " + m["role"] for m in b["cast"]])).lower()
     recap = " ".join(f"Episode {i + 1}: {b['episodes'][i]['summary']}" for i in range(n - 1))[:600]
     nxt = f"episode {n + 1}, '{b['episodes'][n]['title']}'" if n < eps_n else ""
-    lines, prev = [], []
+    lines, prev, used = [], [], set()
     for ci, card in enumerate(cards):
-        got = write_chapter(b, n, ci, k, card, ev, prev, recap, nxt, words // k, blob)
+        got = write_chapter(b, n, ci, k, card, ev, prev, recap, nxt, words // k, blob, used)
         for g in got:
-            g["ch"] = ci
+            g["ch"], g["pool"] = ci, list(card["evidence"])
         lines += got
         prev = [g["text"] for g in got][-3:]
-        print(f"[series] episode {n}, chapter {ci + 1}/{k}: {len(got)} lines")
+        print(f"[series] episode {n}, chapter {ci + 1}/{k}: {len(got)} lines from {len(card['evidence'])} paragraphs")
     ensure_hook(lines, b, ep, ev)
-    used = sorted({e for l in lines for e in l["evidence"]}, key=lambda x: int(x[1:]))
+    used_ids = sorted({e for l in lines for e in l["evidence"]}, key=lambda x: int(x[1:]))
     sources, seen = [], set()
-    for i in used:
+    for i in used_ids:
         e = ev[i]
         if e["url"] not in seen:
             seen.add(e["url"])
@@ -382,14 +455,14 @@ def write_episode(job: dict, project: Path) -> None:
     sj["hook"] = {"type": "series", "text": ep["title"].upper()[:30], "end_type": "cliffhanger", "candidates": [],
                   "end_question": (f"NEXT: {nxt_title}" if nxt_title else "WHAT DO YOU THINK?").upper()[:26]}
     (project / "script.json").write_text(json.dumps(sj, indent=2, ensure_ascii=False), encoding="utf-8")
-    (project / "research.json").write_text(json.dumps({"topic": b["topic"], "style": st.key, "evidence": b["evidence"],
-                                                       "lines": [{"text": l["text"], "evidence": l["evidence"], "numbers": l["numbers"]} for l in lines]},
+    (project / "research.json").write_text(json.dumps({"topic": b["topic"], "style": st.key, "evidence": list(b["evidence"]) + list(extra.values()),
+                                                       "lines": [{"text": l["text"], "evidence": l["evidence"], "numbers": l["numbers"], "pool": l["pool"]} for l in lines]},
                                                       indent=2, ensure_ascii=False), encoding="utf-8")
     total = sum(len(l["text"].split()) for l in lines)
-    print(f"[series] episode {n}: {len(lines)} lines, {total} words (about {total / 140:.1f} minutes)")
+    print(f"[series] episode {n}: {len(lines)} lines, {total} words (about {total / 165:.1f} minutes spoken)")
 
 
-# ───────────── 3. the film: one scene card per chapter, shots made by code ─────────────
+# ───────────── 3. the film: every chapter is 2-4 scenes, shots are made by code ─────────────
 class Reveal(BaseModel):
     line: int
     word: str
@@ -409,7 +482,9 @@ class CCall(BaseModel):
     text: str
 
 
-class SceneCard(BaseModel):
+class Scene(BaseModel):
+    first: int
+    last: int
     set: str
     time: str
     cast: list[str]
@@ -422,13 +497,17 @@ class SceneCard(BaseModel):
     fx: str
 
 
-SCENE_SYSTEM = """You direct ONE chapter of an animated mystery film (flat cartoon people in layered sets). You get the chapter's spoken lines (with their numbers), the recurring cast, the sets and the objects. Return ONE scene card:
-set (one id from the list), time (@TIMES@), cast (1-3 ids from the list who are in the scene), object (the ONE object this chapter is about, from the objects list), mood (@MOODS@: the people's feeling at the start),
-reveals (0-4): moments when an object appears on a spoken word: line (the line number), word (a word really spoken in that line), object (from the list), move (rise, drop, slide_l, slide_r, grow, shake),
-beats (0-4): mood changes of the people on a spoken word: line, word, mood,
-callouts (0-3): a year, a number, a name or a sign shown on screen on a spoken word: line, word, text (max 24 characters, digits allowed, for example '1872' or '10 DAYS'),
+class ChapterScenes(BaseModel):
+    scenes: list[Scene]
+
+
+SCENE_SYSTEM = """You direct ONE chapter of an animated mystery film (flat cartoon people in layered sets). You get the chapter's spoken lines (with their numbers), the recurring cast, the sets and the objects.
+Split the chapter into 2-4 SCENES that follow each other (each scene covers 4-10 lines; a new scene = another place, another time of day or another object). Return the scenes:
+first and last (the first and the last line NUMBER of the scene, as printed, absolute), set (one id from the list), time (@TIMES@), cast (1-3 ids from the list who are in the scene), object (the ONE object this scene is about, from the objects list: a different one per scene when the lines change topic),
+mood (@MOODS@: the people's feeling at the start), reveals (0-3): moments when an object appears on a spoken word: line, word (really spoken in that line), object (from the list), move (rise, drop, slide_l, slide_r, grow, shake),
+beats (0-3): mood changes of the people on a spoken word: line, word, mood, callouts (0-3): a year, a number, a name or a sign shown on screen on a spoken word: line, word, text (max 24 characters, digits allowed, for example '1872' or '10 DAYS'),
 effect (none, shake, flash, dutch: a tilted camera for the moment something does not add up) and fx (none, dust, rain, snow, embers, fireflies).
-Show only what the lines say. Nothing supernatural, nothing graphic. Night, dusk, storm and sepia suit mystery moods; use day for facts and records."""
+Show only what the lines say. Night, dusk, storm and sepia suit mystery moods; use day for facts and records."""
 
 
 def clean_card(raw: dict, b: dict, lo: int, hi: int) -> dict:
@@ -441,7 +520,7 @@ def clean_card(raw: dict, b: dict, lo: int, hi: int) -> dict:
     inr = lambda x: isinstance(x.get("line"), int) and lo <= x["line"] < hi
     return {"set_id": sid if sid in set_ids else set_ids[0], "time": F._pick(raw.get("time"), F.TIMES, ""), "cast": list(dict.fromkeys(chars)),
             "object": obj if obj in known else b["key_object"], "mood": F._pick(raw.get("mood"), F.MOODS, "think"),
-            "effect": F._pick(raw.get("effect"), F.EFFECTS, "none"), "fx": F._pick(raw.get("fx"), F.FXS, "none"),
+            "effect": F._pick(raw.get("effect"), F.EFFECTS, "none"), "fx": F._pick(raw.get("fx"), F.FXS, "none"), "first": lo, "last": hi - 1,
             "reveals": [{"line": r["line"], "word": str(r.get("word", "")), "object": F.canon(r.get("object")), "move": F._pick(r.get("move"), F.MOVES, "pop")}
                         for r in (raw.get("reveals") or []) if inr(r) and F.canon(r.get("object")) in known][:4],
             "beats": [{"line": r["line"], "word": str(r.get("word", "")), "mood": F._pick(r.get("mood"), F.MOODS, "shock")} for r in (raw.get("beats") or []) if inr(r)][:4],
@@ -449,38 +528,73 @@ def clean_card(raw: dict, b: dict, lo: int, hi: int) -> dict:
                          for r in (raw.get("callouts") or []) if inr(r) and str(r.get("text", "")).strip()][:3]}
 
 
-def default_card(b: dict, ci: int, k: int) -> dict:
+def default_card(b: dict, idx: int, k: int) -> dict:
     ids = [m["look"]["id"] for m in b["cast"]]
-    return clean_card({"set": b["sets"][ci % len(b["sets"])]["id"], "cast": ids[:2], "object": b["key_object"],
-                       "mood": "think" if ci == 0 else ("worried" if ci == k - 1 else "neutral")}, b, 0, 10 ** 9)
+    return clean_card({"set": b["sets"][idx % len(b["sets"])]["id"], "cast": ids[idx % len(ids):] + ids[:idx % len(ids)], "object": b["key_object"],
+                       "mood": "think" if idx == 0 else "neutral"}, b, 0, 10 ** 9)
 
 
-def scene_card(b: dict, rng: list[int], texts: list[str], ci: int, k: int) -> dict:
-    sysmsg = SCENE_SYSTEM.replace("@TIMES@", ", ".join(F.TIMES)).replace("@MOODS@", ", ".join(F.MOODS))
+def clean_scenes(raw: list[dict], b: dict, lo: int, hi: int, ci: int, k: int) -> list[dict]:
+    """The AI's scenes -> scene cards that cover every line of the chapter without gaps (line numbers counted from the chapter's start are fixed)."""
+    span = hi - lo
+    items = [dict(s) for s in raw if isinstance(s.get("first"), int) and isinstance(s.get("last"), int)]
+    if items and not any(lo <= s["first"] < hi for s in items) and all(0 <= s["first"] < span for s in items):
+        for s in items:
+            s["first"] += lo
+            s["last"] += lo
+            for key in ("reveals", "beats", "callouts"):
+                s[key] = [dict(r, line=r["line"] + lo) if isinstance(r.get("line"), int) else r for r in (s.get(key) or [])]
+    items = sorted((s for s in items if lo <= s["first"] < hi), key=lambda s: s["first"])[:4]
+    kept = []
+    for s in items:
+        if kept and s["first"] - kept[-1]["first"] < 3:
+            continue
+        kept.append(s)
+    segs = []
+    for j, s in enumerate(kept):
+        first = lo if j == 0 else s["first"]
+        last = (kept[j + 1]["first"] if j + 1 < len(kept) else hi) - 1
+        segs.append((first, last, s))
+    if not segs:
+        segs = [(a, min(a + 6, hi - 1), {}) for a in range(lo, hi, 7)]
+    out = []
+    for j, (first, last, s) in enumerate(segs):
+        c = clean_card(s, b, first, last + 1) if s else default_card(b, ci * 3 + j, k)
+        c["first"], c["last"] = first, last
+        out.append(c)
+    return out
+
+
+def chapter_scenes(b: dict, rng: list[int], texts: list[str], ci: int, k: int) -> list[dict]:
+    lo, hi = rng[0], rng[-1] + 1
+    st = styles.active()
+    sysmsg = (SCENE_SYSTEM.replace("@TIMES@", ", ".join(F.TIMES)).replace("@MOODS@", ", ".join(F.MOODS))
+              + "\nNICHE DIRECTION (follow it):\n" + st.board_rules)
     prompt = (f"SERIES: {b['title']}\nCAST: " + "; ".join(f"{m['look']['id']} = {m['role']}" for m in b["cast"])
               + "\nSETS: " + "; ".join(f"{s['id']} ({s['kind']}, {s['time']})" for s in b["sets"])
               + f"\nKEY OBJECT OF THE CASE: {b['key_object']}\nOBJECTS: " + ", ".join(F.PROPS + sorted(F.EXTRA_PROPS))
-              + f"\n\nCHAPTER {ci + 1} of {k}, spoken lines:\n" + "\n".join(f"{i}: {texts[i]}" for i in rng))
+              + f"\n\nCHAPTER {ci + 1} of {k}, spoken lines (numbers are absolute):\n" + "\n".join(f"{i}: {texts[i]}" for i in rng))
     try:
-        raw = generate_structured(prompt, SceneCard, system=sysmsg, temperature=0.6, task="storyboard").model_dump()
+        raw = [s.model_dump() for s in generate_structured(prompt, ChapterScenes, system=sysmsg, temperature=0.6, task="storyboard").scenes]
     except BudgetExceeded:
         raise
     except Exception as e:
-        print(f"[series] scene card {ci + 1} failed ({type(e).__name__}): a plain scene is used")
-        return default_card(b, ci, k)
-    return clean_card(raw, b, rng[0], rng[-1] + 1)
+        print(f"[series] the scenes of chapter {ci + 1} failed ({type(e).__name__}): plain scenes are used")
+        raw = []
+    return clean_scenes(raw, b, lo, hi, ci, k)
 
 
 GEST = ["present", "point", "chin", "hip", "shrug", "hold"]
-FRAMES = ["wide", "medium", "full", "medium", "close"]
 CAMS = ["push_in", "pan_right", "pull_out", "pan_left", "drift", "crane_down"]
-XS = {1: [45], 2: [32, 66], 3: [24, 50, 76]}
+PAIRS = [(28, 66), (64, 30), (38, 72), (22, 58), (70, 36)]
+SOLO_X = [40, 56, 34, 62, 48]
+TRANS = ["whip", "wipe", "fade", "dissolve"]
 
 
-def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str) -> list[dict]:
-    """One shot per spoken line: the chapter's cast, its object on the stage, reveals on their words, a different camera and framing every time."""
+def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, seq: int) -> list[dict]:
+    """One shot per spoken line. Three kinds of shot (two people, one person, the object alone), people who walk and look at the object,
+    a different camera and framing every time, reveals on their words."""
     chars = card["cast"][:3]
-    xs = XS[len(chars)]
     rev = {r["line"]: r for r in card["reveals"]}
     beats, calls = {}, {}
     for bt in card["beats"]:
@@ -489,25 +603,35 @@ def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str) ->
         calls.setdefault(c["line"], []).append(c)
     out, fx_done = [], False
     for j, i in enumerate(rng):
+        n = seq + j
+        object_shot = j % 5 == 4 and j < len(rng) - 1
+        solo = (not object_shot) and (len(chars) == 1 or n % 3 == 1)
+        ox = [60, 36, 70, 44][n % 4]
         acts = []
-        for k, who in enumerate(chars):
-            bl = []
-            if k == 0:
-                bl += [F._beat(bt["word"], mood=bt["mood"], arms=GEST[(i + 2) % 6]) for bt in beats.get(i, [])]
-            if i in rev and k < 2:
-                bl.append(F._beat(rev[i]["word"], "shock", "both_up" if k == 0 else "", "jump" if k == 0 else ""))
-            x0 = xs[k]
-            x1 = x0 + 9 if (j % 3 == 2 and k == 0) else x0
-            acts.append(F._actor(who, x0, x1, d=1 if k < 2 else 0, face="r" if x0 < 50 else "l", mood=card["mood"], arms=GEST[(i + k) % 6],
-                                 legs="walk" if x1 != x0 else "stand", beats=bl))
-        props = [F._prop(card["object"], 58, 1, 1.4, "", "drop" if j == 0 else "pop")]
+        if not object_shot:
+            who_list = [chars[n % len(chars)]] if solo else chars[:2]
+            xs = [SOLO_X[n % 5]] if solo else list(PAIRS[n % 5])[:len(who_list)]
+            for k, who in enumerate(who_list):
+                bl = []
+                if k == 0:
+                    bl += [F._beat(bt["word"], mood=bt["mood"], arms=GEST[(i + 2) % 6]) for bt in beats.get(i, [])]
+                    if i in rev:
+                        bl.append(F._beat(rev[i]["word"], "shock", "both_up", "jump"))
+                x0 = xs[k]
+                walk = n % 4 == 3 and k == 0
+                x1 = (min(88, x0 + 14) if x0 < 50 else max(12, x0 - 14)) if walk else x0
+                acts.append(F._actor(who, x0, x1, d=1, face="r" if x0 < ox else "l", mood="think" if n % 5 == 2 else card["mood"],
+                                     arms=GEST[(i + k) % 6], legs="walk" if x1 != x0 else "stand", beats=bl))
+        props = [F._prop(card["object"], 50 if object_shot else ox, 1, 2.0 if object_shot else 1.4, "", "grow" if object_shot else ("drop" if j == 0 else "pop"))]
         if i in rev:
             r = rev[i]
-            props.append(F._prop(r["object"], 20 if i % 2 else 82, 2, 1.1, r["word"], r["move"]))
+            props.append(F._prop(r["object"], 22 if ox > 50 else 80, 2, 1.1, r["word"], r["move"]))
         cl = [{"text": c["text"], "word": c["word"], "style": "pop" if c["text"].replace(",", "").isdigit() else "label"} for c in calls.get(i, [])]
         eff = card["effect"] if (i in rev and not fx_done) else "none"
         fx_done = fx_done or i in rev
-        out.append(F._shot(i, "", sid, FRAMES[(i + ci) % 5], CAMS[(i + ci) % 6], 50, first_tr if j == 0 else "cut", eff, card["fx"], acts, props, cl, ""))
+        frame = "close" if object_shot else (["medium", "close", "full"][n % 3] if solo else ["wide", "medium", "full"][n % 3])
+        tr = first_tr if j == 0 else ("dissolve" if n % 9 == 8 else "cut")
+        out.append(F._shot(i, "", sid, frame, CAMS[n % 6], 50, tr, eff, card["fx"], acts, props, cl, ""))
     return out
 
 
@@ -519,7 +643,7 @@ def chapters_of(script: dict) -> list[tuple[int, list[int]]]:
 
 
 def compile_draft(b: dict, script: dict, chapters: list, intro: int, outro: int, stamp: str):
-    """chapters = [(chapter number, line numbers, scene card)] -> a StoryDraft for filmboard.build (the same checks as any other film)."""
+    """chapters = [(chapter number, line numbers, [scene cards])] -> a StoryDraft for filmboard.build (the same checks as any other film)."""
     n = len(script["lines"])
     sets: dict[str, dict] = {}
 
@@ -532,14 +656,18 @@ def compile_draft(b: dict, script: dict, chapters: list, intro: int, outro: int,
         sets.setdefault(sid, {"id": sid, "kind": base["kind"], "time": t, "sign": base["sign"], "deck": base["deck"], "dress": base["dress"]})
         return sid
 
-    shots, prev = [], None
-    for ci, idxs, card in chapters:
-        rng = [i for i in idxs if intro <= i < n - outro]
-        if not rng:
-            continue
-        sid = set_for(card)
-        shots += scene_shots(card, rng, ci, sid, "dissolve" if sid == prev else "fade")
-        prev = sid
+    shots, prev, seq, scenes = [], None, 0, 0
+    for ci, idxs, cards in chapters:
+        for card in cards:
+            rng = [i for i in range(card["first"], card["last"] + 1) if intro <= i < n - outro]
+            if not rng:
+                continue
+            sid = set_for(card)
+            tr = "fade" if not shots else (TRANS[scenes % 4] if sid != prev else "dissolve")
+            shots += scene_shots(card, rng, ci, sid, tr, seq)
+            seq += len(rng)
+            scenes += 1
+            prev = sid
     return F.StoryDraft.model_validate({"title": script["title"], "place": b["place"], "date": b["date"], "intro_lines": intro, "outro_lines": outro,
                                         "intro_prop": b["key_object"], "outro_stamp": stamp, "cast": [m["look"] for m in b["cast"]],
                                         "sets": list(sets.values()), "custom_props": [], "shots": shots})
@@ -559,16 +687,16 @@ def build_story(project: Path, job: dict) -> None:
         appear = "first_last"
     intro, outro = F.host_lines(2, 1, appear, n)
     groups = chapters_of(script)
-    cc = []
+    chapters = []
     for ci, idxs in groups:
         rng = [i for i in idxs if intro <= i < n - outro]
         if not rng:
             continue
-        card = scene_card(b, rng, texts, ci, len(groups))
-        cc.append((ci, idxs, card))
-        print(f"[series] scene {len(cc)}/{len(groups)}: {card['set_id']}, {card['object']}, {len(card['reveals'])} reveal(s)")
+        cards = chapter_scenes(b, rng, texts, ci, len(groups))
+        chapters.append((ci, idxs, cards))
+        print(f"[series] chapter {ci + 1}/{len(groups)}: {len(cards)} scene(s): " + ", ".join(f"{c['set_id']}/{c['object']}" for c in cards))
     stamp = "CONTINUED" if int(job["ep_no"]) < len(b["episodes"]) else "THE END"
-    draft = compile_draft(b, script, cc, intro, outro, stamp)
+    draft = compile_draft(b, script, chapters, intro, outro, stamp)
     story, problems, warns = F.build(draft, tm, hook=script.get("hook") or {}, appear=appear, plan=load_plan(project),
                                      cold=float(os.getenv("FILM_COLD_OPEN") or 2), loop=False)
     for w in warns[:12]:
@@ -655,7 +783,7 @@ def overview() -> list[dict]:
 
 
 def remove(sid: int) -> int:
-    """Rejects (deletes) the episodes that were not uploaded; a series with uploaded episodes stays as 'done'."""
+    """Deletes the episodes that were not uploaded; a series with uploaded episodes stays as 'done'."""
     con = store.db()
     rows = [dict(r) for r in con.execute("SELECT id, status FROM jobs WHERE series_id=?", (sid,))]
     drop = [r["id"] for r in rows if r["status"] != "uploaded"]

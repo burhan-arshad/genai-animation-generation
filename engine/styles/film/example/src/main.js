@@ -7,6 +7,7 @@ import { createFilm } from './core/film.js';
 import { BRAND } from './core/brand.js';
 
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+cv.width = W; cv.height = H;
 const OP = (window.OP = { ready: false });
 
 (async () => {

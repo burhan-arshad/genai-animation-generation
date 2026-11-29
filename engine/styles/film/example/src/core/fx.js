@@ -16,7 +16,9 @@ export function drawFx(g, kind, t, k = 1) {
 }
 
 export function vignette(g, k = 0.45) {
-  const gr = g.createRadialGradient(W / 2, H / 2, H * 0.32, W / 2, H / 2, H * 0.78);
+  const R = Math.hypot(W, H) / 2;
+  const gr = W > H ? g.createRadialGradient(W / 2, H / 2, R * 0.42, W / 2, H / 2, R * 0.98)
+                   : g.createRadialGradient(W / 2, H / 2, H * 0.32, W / 2, H / 2, H * 0.78);
   gr.addColorStop(0, 'rgba(10,10,30,0)'); gr.addColorStop(1, `rgba(10,10,30,${k})`);
   g.fillStyle = gr; g.fillRect(0, 0, W, H);
 }

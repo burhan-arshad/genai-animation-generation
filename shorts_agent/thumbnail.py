@@ -54,12 +54,18 @@ def make_thumbnail(project: Path, title: str) -> Path | None:
         return None
     fr = Image.open(src).convert("RGB")
     W, H = 1280, 720
-    img = ImageOps.fit(fr, (W, H)).filter(ImageFilter.GaussianBlur(20)).point(lambda v: int(v * 0.7))
-    fh = H - 40
-    small = fr.resize((int(fr.width * fh / fr.height), fh), Image.LANCZOS)
-    x0 = W - small.width - 40
-    ImageDraw.Draw(img).rounded_rectangle((x0 - 8, 12, x0 + small.width + 8, 28 + fh), 24, fill="#FFFFFF")
-    img.paste(small, (x0, 20))
+    if fr.width > fr.height:                         # a horizontal episode: the frame is the picture, the title sits on a dark gradient at the left
+        img = ImageOps.fit(fr, (W, H))
+        mask = Image.linear_gradient("L").rotate(90).resize((int(W * 0.66), H)).point(lambda v: int((255 - v) * 0.82))
+        img.paste(Image.new("RGB", mask.size, (8, 10, 24)), (0, 0), mask)
+        x0 = int(W * 0.6)
+    else:
+        img = ImageOps.fit(fr, (W, H)).filter(ImageFilter.GaussianBlur(20)).point(lambda v: int(v * 0.7))
+        fh = H - 40
+        small = fr.resize((int(fr.width * fh / fr.height), fh), Image.LANCZOS)
+        x0 = W - small.width - 40
+        ImageDraw.Draw(img).rounded_rectangle((x0 - 8, 12, x0 + small.width + 8, 28 + fh), 24, fill="#FFFFFF")
+        img.paste(small, (x0, 20))
     d = ImageDraw.Draw(img)
     text = title.upper()[:44]
     for size in range(150, 50, -10):

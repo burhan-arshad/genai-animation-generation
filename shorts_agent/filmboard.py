@@ -108,11 +108,27 @@ EXTRA_PROPS = {
         _rect(0, 92, 50, 8, "#6B422B"), _rect(0, 8, 50, 8, "#6B422B"), _poly([(-22, 88), (22, 88), (3, 50), (-3, 50)], "#BFE3F2"),
         _poly([(-3, 50), (3, 50), (22, 12), (-22, 12)], "#BFE3F2"), _poly([(-14, 84), (14, 84), (3, 66), (-3, 66)], "#E2B33C"),
         _poly([(-18, 12), (18, 12), (8, 26), (-8, 26)], "#E2B33C"), _rect(0, 40, 2, 24, "#E2B33C")]},
+    "photograph": {"name": "photograph", "span": 160, "parts": [
+        _rect(0, 50, 80, 96, "#F4EAD0"), _rect(0, 52, 68, 76, "#3A3F4A"), _poly([(-14, 20), (14, 20), (10, 52), (4, 72), (0, 78), (-4, 72), (-10, 52)], "#D8DCE6"),
+        _disc(0, 80, 12, "#D8DCE6"), _rect(0, 7, 40, 4, "#8A8578")]},
+    "mirror": {"name": "mirror", "span": 170, "parts": [
+        _ell(0, 52, 62, 92, "#C8952F"), _ell(0, 52, 52, 82, "#BFE3F2"), _poly([(-18, 70), (-8, 80), (-14, 38)], "#FFFFFF"), _rect(0, 4, 30, 8, "#6B422B"), _rect(0, 8, 8, 14, "#6B422B")]},
+    "pit_shaft": {"name": "pit_shaft", "span": 240, "parts": [
+        _rect(0, 45, 90, 90, "#6B4B2E"), _rect(0, 45, 40, 90, "#1B1612"), _rect(0, 20, 40, 5, "#C8A06A"), _rect(0, 40, 40, 5, "#C8A06A"),
+        _rect(0, 60, 40, 5, "#C8A06A"), _rect(0, 80, 40, 5, "#C8A06A"), _rect(0, 96, 100, 8, "#5FA83E")]},
+    "cave": {"name": "cave", "span": 260, "parts": [
+        _poly([(-50, 0), (-46, 40), (-30, 74), (-8, 92), (14, 90), (36, 70), (48, 36), (50, 0)], "#6B6A72"),
+        _poly([(-26, 0), (-24, 30), (-10, 52), (6, 54), (20, 32), (26, 0)], "#14121A"), _ell(0, 16, 40, 18, "#2A2733")]},
+    "lighthouse": {"name": "lighthouse", "span": 300, "parts": [
+        _poly([(-18, 0), (18, 0), (10, 70), (-10, 70)], "#F4EAD0"), _rect(0, 20, 30, 10, "#C8283A"), _rect(0, 46, 22, 10, "#C8283A"), _rect(0, 72, 26, 5, "#3A3F4A"),
+        _rect(0, 82, 16, 12, "#FFD35A"), _poly([(-12, 88), (0, 100), (12, 88)], "#3A3F4A")]},
+
 }
 ALIAS = {"boat": "lifeboat", "rowboat": "lifeboat", "dinghy": "lifeboat", "lamp_lit": "lantern", "treasure": "chest", "treasure_chest": "chest",
          "frame": "painting", "artwork": "painting", "magnifying_glass": "magnifier", "stone_tablet": "tablet", "manuscript": "openbook",
          "map": "scroll", "document": "letter", "newspaper": "poster", "briefcase": "suitcase", "bag": "suitcase", "question": "question_mark"}
 
+ALIAS.update({"shaft": "pit_shaft", "cavern": "cave", "tower": "lighthouse", "photo": "photograph", "picture": "photograph"})
 
 def canon(name) -> str:
     n = re.sub(r"[^a-z0-9_]", "", str(name or "").strip().lower().replace(" ", "_").replace("-", "_"))[:24]
@@ -877,6 +893,10 @@ def sync_overlay(project: Path, st: styles.Style) -> None:
     src = engine_dir(st)
     shutil.copytree(src / "src", project / "src", dirs_exist_ok=True)
     shutil.copy(src / "index.html", project / "index.html")
+    cap = src / "tools" / "capture.mjs"
+    if cap.exists():
+        (project / "tools").mkdir(exist_ok=True)
+        shutil.copy(cap, project / "tools" / "capture.mjs")
     brand.write_js(project)
 
 

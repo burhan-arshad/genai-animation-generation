@@ -371,6 +371,9 @@ def _try_model(spec: str, req: dict, task: str):
             if getattr(e, "code", None) == 413:           # too large for this model: not the model's fault
                 print(f"[llm] {spec}: 413 request too large, trying the next model")
                 return None, e
+            if getattr(e, "code", None) == 400 and re.search(r"failed_generation|Failed to validate JSON", str(e)):
+                print(f"[llm] {spec}: the model wrote invalid JSON, trying the next model for this call")
+                return None, e
             kind = _classify(e)
             _log(spec, task + (":429" if kind == "quota" else ""), 0, 0, False)
             if kind == "quota":

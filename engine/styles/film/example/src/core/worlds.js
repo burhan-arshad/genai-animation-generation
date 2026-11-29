@@ -1,6 +1,6 @@
 // Sets: layered, parallax backdrops drawn in world coordinates (the world is 2400 px wide, 1920 px tall; the camera starts at x 1200, y 960).
 // makeSet(def) -> { kind, groundY, layers: [{ p, front, draw(g, t) }], light }. p = parallax: 0 never moves, 1 moves with the actors.
-import { TAU, clamp, lerp, shade, mix, alpha, rnd, circ, ell, poly, rr, vgrad } from './util.js';
+import { WIDE,TAU, clamp, lerp, shade, mix, alpha, rnd, circ, ell, poly, rr, vgrad } from './util.js';
 import { drawProp } from './props.js';
 
 export const WW = 2400, WH = 1920;
@@ -17,17 +17,19 @@ const PAL = {
 };
 export const palette = (time) => PAL[time] || PAL.day;
 
+const sunY = (groundY, time) => (time === 'dusk' || time === 'dawn' ? groundY - (WIDE ? 520 : 380) : groundY - (WIDE ? 780 : 900));
+
 function skyLayer(pal, groundY, time, o = {}) {
   return { p: 0, draw(g, t) {
     vgrad(g, -1400, -1400, WW + 2800, groundY + 1500, [[0, pal.top], [1, pal.bot]]);
     if (time === 'night') { for (let i = 0; i < 70; i++) { const x = rnd(i) * WW, y = rnd(i + 99) * (groundY - 300); circ(g, x, y, 1.5 + rnd(i + 7) * 2, `rgba(255,255,255,${0.35 + 0.4 * Math.abs(Math.sin(t * 1.5 + i))})`); } }
-    if (o.sun !== false) { const sx = o.sunX ?? 1500, sy = time === 'dusk' || time === 'dawn' ? groundY - 380 : groundY - 900; const gr = g.createRadialGradient(sx, sy, 20, sx, sy, 380); gr.addColorStop(0, alpha(pal.sun, 0.55)); gr.addColorStop(1, alpha(pal.sun, 0)); g.fillStyle = gr; g.fillRect(sx - 400, sy - 400, 800, 800); if (time === 'night') { g.save(); g.beginPath(); g.arc(sx, sy, 64, 0, TAU); g.clip(); g.beginPath(); g.arc(sx, sy, 70, 0, TAU); g.arc(sx + 26, sy - 12, 56, 0, TAU); g.fillStyle = pal.sun; g.fill('evenodd'); g.restore(); } else circ(g, sx, sy, 90, pal.sun); }
+    if (o.sun !== false) { const sx = o.sunX ?? 1500, sy = sunY(groundY, time); const gr = g.createRadialGradient(sx, sy, 20, sx, sy, 380); gr.addColorStop(0, alpha(pal.sun, 0.55)); gr.addColorStop(1, alpha(pal.sun, 0)); g.fillStyle = gr; g.fillRect(sx - 400, sy - 400, 800, 800); if (time === 'night') { g.save(); g.beginPath(); g.arc(sx, sy, 64, 0, TAU); g.clip(); g.beginPath(); g.arc(sx, sy, 70, 0, TAU); g.arc(sx + 26, sy - 12, 56, 0, TAU); g.fillStyle = pal.sun; g.fill('evenodd'); g.restore(); } else circ(g, sx, sy, 90, pal.sun); }
   } };
 }
 function cloudLayer(pal, groundY, time) {
   if (time === 'night') return null;
   return { p: 0.12, draw(g, t) { const col = time === 'storm' ? 'rgba(70,80,96,0.85)' : time === 'dusk' ? 'rgba(255,200,170,0.75)' : 'rgba(255,255,255,0.85)';
-    for (let i = 0; i < 7; i++) { const x = ((rnd(i) * 3200 + t * (8 + i * 2)) % 3600) - 600, y = 180 + rnd(i + 4) * (groundY - 900) * 0.7, s = 0.7 + rnd(i + 9) * 0.9; g.fillStyle = col; [[0, 0, 60], [64, 12, 50], [-64, 16, 46], [20, 26, 54]].forEach(([dx, dy, r]) => { g.beginPath(); g.arc(x + dx * s, y + dy * s, r * s, 0, TAU); g.fill(); }); } } };
+    for (let i = 0; i < 7; i++) { const x = ((rnd(i) * 3200 + t * (8 + i * 2)) % 3600) - 600, y = (WIDE ? 560 : 180) + rnd(i + 4) * (WIDE ? 380 : (groundY - 900) * 0.7), s = 0.7 + rnd(i + 9) * 0.9; g.fillStyle = col; [[0, 0, 60], [64, 12, 50], [-64, 16, 46], [20, 26, 54]].forEach(([dx, dy, r]) => { g.beginPath(); g.arc(x + dx * s, y + dy * s, r * s, 0, TAU); g.fill(); }); } } };
 }
 function hillLayer(p, y0, amp, freq, seed, col, trees) {
   return { p, draw(g, t) { const pts = []; for (let x = -900; x <= WW + 900; x += 30) pts.push([x, y0 + Math.sin(x * freq + seed) * amp + Math.sin(x * freq * 2.3 + seed * 2) * amp * 0.4]);
@@ -77,12 +79,13 @@ function roomLayers(pal, groundY, def) {
     for (let x = -800; x < WW + 800; x += 90) for (let y = -60; y < floorY - 300; y += 110) { circ(g, x + ((y / 110) % 2) * 45, y, 6, shade(wallC, 0.9)); }
     g.fillStyle = shade(wallC, 0.78); g.fillRect(-900, floorY - 300, WW + 1800, 300); g.fillStyle = shade(wallC, 0.6); g.fillRect(-900, floorY - 306, WW + 1800, 10);
     // window with a view
-    const wx = 380, wy = 360; rr(g, wx - 14, wy - 14, 388, 548, 8); g.fillStyle = shade(wallC, 0.5); g.fill(); vgrad(g, wx, wy, 360, 520, [[0, pal.top], [1, pal.bot]]); g.fillStyle = pal.far; g.fillRect(wx, wy + 380, 360, 140); g.fillStyle = shade(wallC, 0.5); g.fillRect(wx + 172, wy, 16, 520); g.fillRect(wx, wy + 250, 360, 16);
+    g.save(); if (WIDE) { g.translate(1200, floorY - 330); g.scale(0.62, 0.62); g.translate(-1200, -880); }
+        const wx = 380, wy = 360; rr(g, wx - 14, wy - 14, 388, 548, 8); g.fillStyle = shade(wallC, 0.5); g.fill(); vgrad(g, wx, wy, 360, 520, [[0, pal.top], [1, pal.bot]]); g.fillStyle = pal.far; g.fillRect(wx, wy + 380, 360, 140); g.fillStyle = shade(wallC, 0.5); g.fillRect(wx + 172, wy, 16, 520); g.fillRect(wx, wy + 250, 360, 16);
     // pictures
     [[1250, 420, 220, 280], [1560, 520, 160, 200]].forEach(([x, y, w, h], i) => { rr(g, x - 10, y - 10, w + 20, h + 20, 6); g.fillStyle = WOOD(); g.fill(); g.fillStyle = i ? pal.far : '#C9B58A'; g.fillRect(x, y, w, h); circ(g, x + w * 0.35, y + h * 0.4, w * 0.2, i ? '#F4C542' : '#8C5A3A'); });
     // hanging lamp
     g.strokeStyle = '#3A3F55'; g.lineWidth = 6; g.beginPath(); g.moveTo(1200, -100); g.lineTo(1200, 160); g.stroke(); poly(g, [[1140, 230], [1260, 230], [1230, 160], [1170, 160]], '#3A3F55'); circ(g, 1200, 236, 22, '#FFE9A8');
-    const gr = g.createRadialGradient(1200, 240, 10, 1200, 240, 620); gr.addColorStop(0, 'rgba(255,225,150,0.35)'); gr.addColorStop(1, 'rgba(255,225,150,0)'); g.fillStyle = gr; g.fillRect(500, -300, 1400, 1400);
+    const gr = g.createRadialGradient(1200, 240, 10, 1200, 240, 620); gr.addColorStop(0, 'rgba(255,225,150,0.35)'); gr.addColorStop(1, 'rgba(255,225,150,0)'); g.fillStyle = gr; g.fillRect(500, -300, 1400, 1400); g.restore();
   } };
   const floor = groundLayer(pal, groundY, 'wood');
   return [wall, floor];
@@ -90,15 +93,15 @@ function roomLayers(pal, groundY, def) {
 const WOOD = () => '#6B4526';
 
 function studyLayers(pal, groundY, def) {
-  const floorY = groundY - 130, wall = pal.wall;
+  const floorY = groundY - 130, wall = pal.wall, PY = WIDE ? 140 : 0;
   const back = { p: 0.94, draw(g, t) {
     g.fillStyle = shade('#3A2A55', 1); vgrad(g, -900, -900, WW + 1800, floorY + 900, [[0, '#2A2748'], [1, '#3B3466']]); g.fillStyle = '#3B3466'; g.fillRect(-900, floorY, WW + 1800, 2600);
     for (let x = -800; x < WW + 800; x += 120) for (let y = -60; y < floorY; y += 120) { g.fillStyle = 'rgba(255,255,255,0.035)'; g.beginPath(); g.arc(x + ((y / 120) % 2) * 60, y, 8, 0, TAU); g.fill(); }
     g.fillStyle = '#241F3E'; g.fillRect(-900, floorY - 120, WW + 1800, 2600);
-    [260, 2140].forEach((x) => { g.save(); g.translate(x, floorY); g.scale(1.25, 1.25); drawProp(g, 'bookshelf', {}); g.restore(); });
+    [WIDE ? 520 : 260, WIDE ? 1880 : 2140].forEach((x) => { g.save(); g.translate(x, floorY); g.scale(1.25, 1.25); drawProp(g, 'bookshelf', {}); g.restore(); });
     // the story panel (the film draws the story's key picture here)
-    rr(g, 1200 - 330, 440, 660, 520, 16); g.fillStyle = '#F4EAD0'; g.fill(); g.strokeStyle = '#C98B2E'; g.lineWidth = 14; g.stroke();
-    const gr = g.createRadialGradient(1200, 640, 10, 1200, 640, 900); gr.addColorStop(0, 'rgba(255,225,150,0.28)'); gr.addColorStop(1, 'rgba(255,225,150,0)'); g.fillStyle = gr; g.fillRect(0, -200, WW, 1500);
+    rr(g, 1200 - 330, 440 + PY, 660, 520, 16); g.fillStyle = '#F4EAD0'; g.fill(); g.strokeStyle = '#C98B2E'; g.lineWidth = 14; g.stroke();
+    const gr = g.createRadialGradient(1200, 640 + PY, 10, 1200, 640 + PY, 900); gr.addColorStop(0, 'rgba(255,225,150,0.28)'); gr.addColorStop(1, 'rgba(255,225,150,0)'); g.fillStyle = gr; g.fillRect(0, -200, WW, 1500);
   } };
   const floor = { p: 1, draw(g, t) { g.fillStyle = '#4A3322'; g.fillRect(-900, groundY - 120, WW + 1800, 2400); for (let y = groundY - 120, k = 0; y < 2100; y += 64 + k * 8, k++) { g.fillStyle = k % 2 ? '#3E2A1C' : '#553A28'; g.fillRect(-900, y, WW + 1800, 60 + k * 8); } rr(g, 600, groundY - 40, 1200, 220, 20); g.fillStyle = '#8C2F3A'; g.fill(); rr(g, 640, groundY - 20, 1120, 180, 14); g.strokeStyle = '#F4C542'; g.lineWidth = 5; g.stroke(); } };
   return [back, floor];
@@ -139,13 +142,13 @@ function cardLayer(pal) {
 
 /** build a set from its definition { id, kind, time, sign, dress, deck, route, pins } */
 function raysLayer(pal, groundY, time) {
-  return { p: 0.08, draw(g, t) { const sx = 1500, sy = time === 'dusk' || time === 'dawn' ? groundY - 380 : groundY - 900; g.save(); g.globalCompositeOperation = 'lighter';
+  return { p: 0.08, draw(g, t) { const sx = 1500, sy = sunY(groundY, time); g.save(); g.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 9; i++) { const a = -0.5 + i * 0.34 + Math.sin(t * 0.18 + i) * 0.05, w = 0.07 + 0.03 * Math.sin(t * 0.4 + i * 2); g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx + Math.cos(a + w) * 3400, sy + Math.sin(a + w) * 3400); g.lineTo(sx + Math.cos(a - w) * 3400, sy + Math.sin(a - w) * 3400); g.closePath(); g.fillStyle = alpha(pal.sun, 0.05); g.fill(); }
     g.restore(); } };
 }
 function birdsLayer(groundY) {
   return { p: 0.14, draw(g, t) { g.strokeStyle = 'rgba(40,50,70,0.75)'; g.lineWidth = 5; g.lineCap = 'round';
-    for (let i = 0; i < 5; i++) { const x = ((rnd(i) * 3000 + t * (46 + i * 8)) % 3800) - 700, y = 260 + rnd(i + 5) * (groundY - 1200) * 0.6 + Math.sin(t * 0.8 + i) * 18, f = Math.sin(t * 9 + i * 2) * 14, s = 1 + rnd(i + 9) * 0.6;
+    for (let i = 0; i < 5; i++) { const x = ((rnd(i) * 3000 + t * (46 + i * 8)) % 3800) - 700, y = (WIDE ? 600 : 260) + rnd(i + 5) * (WIDE ? 200 : (groundY - 1200) * 0.6) + Math.sin(t * 0.8 + i) * 18, f = Math.sin(t * 9 + i * 2) * 14, s = 1 + rnd(i + 9) * 0.6;
       g.beginPath(); g.moveTo(x - 26 * s, y - f * s); g.quadraticCurveTo(x - 10 * s, y - 6 * s, x, y); g.quadraticCurveTo(x + 10 * s, y - 6 * s, x + 26 * s, y - f * s); g.stroke(); } } };
 }
 function foregroundGrass(pal, groundY) {
@@ -162,7 +165,7 @@ export function makeSet(def) {
   if (kind === 'map') { add(mapLayer(def)); return { kind, time, groundY, layers: L, light: null, bare: true }; }
   if (kind === 'card') { add(cardLayer(pal)); return { kind, time, groundY, layers: L, light: null, bare: true }; }
   if (kind === 'room') { roomLayers(pal, groundY, def).forEach(add); add(dressLayer(def, groundY)); add(windowBeams(time)); return { kind, time, groundY, layers: L, light: pal.light, indoor: true }; }
-  if (kind === 'study') { studyLayers(pal, groundY, def).forEach(add); add(dressLayer(def, groundY)); return { kind, time, groundY, layers: L, light: null, indoor: true, panel: { x: 1200, y: 700, w: 600, h: 460 } }; }
+  if (kind === 'study') { studyLayers(pal, groundY, def).forEach(add); add(dressLayer(def, groundY)); return { kind, time, groundY, layers: L, light: null, indoor: true, panel: { x: 1200, y: 700 + (WIDE ? 140 : 0), w: 600, h: 460 } }; }
   add(skyLayer(pal, groundY, time, { sun: kind !== 'sea' || true }));
   add(cloudLayer(pal, groundY, time));
   if (['day', 'dawn', 'dusk'].includes(time) && kind !== 'sea') add(raysLayer(pal, groundY, time));

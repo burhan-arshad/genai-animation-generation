@@ -70,3 +70,46 @@ def test_a_bad_first_line_fails_the_script(tmp_path, monkeypatch):
         assert False, "must fail"
     except lc.FactCheckFailed:
         pass
+
+def make_pooled(tmp_path, lines):
+    (tmp_path / "script.json").write_text(json.dumps({"title": "Mary Celeste", "sources": ["a"], "lines": [{"text": t, "ch": 0} for t in lines]}))
+    (tmp_path / "research.json").write_text(json.dumps({"topic": "Mary Celeste", "evidence": EV,
+                                                       "lines": [{"text": t, "evidence": ["E1"], "numbers": [], "pool": ["E1"]} for t in lines]}))
+
+
+def stub_pooled(fix_text, calls):
+    def fake(prompt, schema, system=None, temperature=0.0, task="x", images=None):
+        data = json.loads(prompt)
+        calls.append(schema.__name__)
+        if schema is lc.LineVerdicts:
+            return lc.LineVerdicts(lines=[lc.LineVerdict(i=l["i"], ok="BAD" not in l["line"], issue="no" if "BAD" in l["line"] else "") for l in data["lines"]])
+        return lc.Fixes(lines=[lc.Fix(i=l["i"], text=fix_text) for l in data["lines"]])
+    return fake
+
+
+def test_a_chapter_is_judged_in_one_call(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(lc, "generate_structured", stub_pooled("x", calls))
+    monkeypatch.setattr(lc, "web_evidence", lambda *a, **k: [])
+    make_pooled(tmp_path, [l.replace("BAD ", "") for l in LINES])
+    assert lc.verify_project(tmp_path) == "verified" and calls == ["LineVerdicts"]
+
+
+def test_a_pooled_rewrite_is_never_a_copy_of_another_line(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(lc, "generate_structured", stub_pooled("The lifeboat was gone.", calls))          # the same text as line 4
+    monkeypatch.setattr(lc, "web_evidence", lambda *a, **k: [])
+    make_pooled(tmp_path, LINES)
+    assert lc.verify_project(tmp_path) == "verified_with_notes"
+    lines = [l["text"] for l in json.loads((tmp_path / "script.json").read_text())["lines"]]
+    assert len(lines) == 7 and len(set(lines)) == 7
+
+
+def test_a_pooled_line_is_rewritten_from_the_pool(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(lc, "generate_structured", stub_pooled("The crew had vanished without a trace.", calls))
+    monkeypatch.setattr(lc, "web_evidence", lambda *a, **k: [])
+    make_pooled(tmp_path, LINES)
+    assert lc.verify_project(tmp_path) == "verified_with_notes"
+    lines = [l["text"] for l in json.loads((tmp_path / "script.json").read_text())["lines"]]
+    assert len(lines) == 8 and "The crew had vanished without a trace." in lines

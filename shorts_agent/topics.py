@@ -63,7 +63,10 @@ def reject_reason(i: Idea, cfg: dict, block: re.Pattern, used_tok: list[set[str]
     rx = cfg.get("evidence_regex")
     if rx and sum(1 for e in items if re.search(rx, e["text"], re.I)) < int(cfg.get("evidence_matches", 2)):
         return "no theories or solution in the research"
-
+    eb = cfg.get("evidence_block")
+    if eb and sum(1 for e in items if re.search(eb, e["text"], re.I)) >= int(cfg.get("evidence_block_max", 2)):
+        return "dark details in the research"
+    
     if os.getenv("TAVILY_API_KEY") and os.getenv("TOPIC_WEB_PROBE", "1") != "0" and not web_evidence(i.topic, n=2):
         return "no second reliable source"
     return None

@@ -1,6 +1,8 @@
 // Shared helpers for the film engine: math, easing, colour, seeded noise, drawing primitives.
 // Every drawing function takes the 2D context explicitly, so the same code runs in Chrome and in Node.
-export const W = 1080, H = 1920;
+// WIDE = a real 16:9 film (1920x1080) for the long episodes. Chrome gets ?wide=1 from tools/capture.mjs (LONGFORM_WIDE=1).
+export const WIDE = (typeof location !== 'undefined' && /[?&]wide=1/.test(location.search)) || (typeof process !== 'undefined' && !!process.env && process.env.LONGFORM_WIDE === '1');
+export const W = WIDE ? 1920 : 1080, H = WIDE ? 1080 : 1920;
 export const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const seg = (t, a, b) => clamp((t - a) / ((b - a) || 1e-6));

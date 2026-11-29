@@ -80,8 +80,7 @@ FIELDS = [
      "shorts = one Short per run. series = the episodes of a mystery series (a new series is planned when none is left).", "main", None),
     ("series_eps", "Episodes per series", "number", "3", "2-6.", "series", "SERIES_EPS"),
     ("series_minutes", "Minutes per episode", "number", "7", "3-12. Longer = more AI tokens and a longer render (about 40 minutes for 7).", "series", "SERIES_MINUTES"),
-    ("series_wide", "Widescreen 16:9 (the film in the middle, blurred sides)", "select:0,1", "0", "0 = vertical 9:16.", "series", "SERIES_WIDE"),
-]
+    ("series_wide", "Horizontal 16:9 film", "select:1,0", "1", "1 = a real horizontal frame (1920x1080), 0 = vertical 9:16.", "series", "SERIES_WIDE"),]
 KIND = {f[0]: f[2] for f in FIELDS}
 
 
