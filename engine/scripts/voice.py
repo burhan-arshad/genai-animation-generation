@@ -38,7 +38,7 @@ def speakable(t):
     """text for the voice only: no hyphen, dash or symbol is read out (script.json and the captions keep their text)"""
     t = t.replace('\u00a0', ' ').replace('\u2019', "'").replace('\u2018', "'")
     t = re.sub(r'https?://\S+|www\.\S+', ' ', t, flags=re.I)
-    t = re.sub('[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]', '', t)
+    t = re.sub('[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]', '', t)
     t = _DASH.sub(', ', t)
     t = re.sub(r'(?<=\w)[-\u2010\u2011](?=\w)', ' ', t)
     t = re.sub(r'(?<!\w)-+|-+(?!\w)', ' ', t)

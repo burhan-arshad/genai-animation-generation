@@ -651,15 +651,18 @@ def voice_audio(name: str):
 
 
 @app.get("/api/gemini_voices")
-def gemini_voices():
+def gemini_voices(lang: str = "en"):
     from . import gemini_voice as gv
-    have = {p.stem[7:] for p in (REPO / "brand" / "assets").glob("gemini_*.wav")}
-    return [{"name": k, "tone": v, "sample": k in have} for k, v in gv.VOICES.items()]
+    from .lang import LANGS
+    code = lang if lang in LANGS else "en"
+    return [{"name": k, "tone": v, "sample": gv.sample_path(k, code).exists()} for k, v in gv.VOICES.items()]
 
 
 @app.get("/api/gemini_voices/{name}/audio")
-def gemini_voice_audio(name: str):
-    f = REPO / "brand" / "assets" / f"gemini_{name}.wav"
+def gemini_voice_audio(name: str, lang: str = "en"):
+    from . import gemini_voice as gv
+    from .lang import LANGS
+    f = gv.sample_path(name, lang if lang in LANGS else "en")
     if not re.fullmatch(r"[A-Za-z]+", name) or not f.exists():
         raise HTTPException(404, "no sample for this voice yet")
     return FileResponse(f, media_type="audio/wav")
@@ -668,6 +671,7 @@ def gemini_voice_audio(name: str):
 class VoiceSample(BaseModel):
     persona: str = ""
     intensity: str = ""
+    language: str = ""
 
 
 @app.post("/api/gemini_voices/{name}/sample")
@@ -676,7 +680,7 @@ def gemini_voice_sample(name: str, b: VoiceSample):
     if name not in gv.VOICES:
         raise HTTPException(404, "unknown voice")
     try:
-        gv.sample(name, b.persona.strip() or None, b.intensity if b.intensity in gv.INTENSITY else None)
+        gv.sample(name, b.persona.strip() or None, b.intensity if b.intensity in gv.INTENSITY else None, b.language or None)
     except Exception as e:
         raise HTTPException(400, f"The sample could not be made: {str(e)[:200]}")
     return {"ok": True}
@@ -700,6 +704,11 @@ def put_brand(b: Text):
         float(merged["voice"]["speed"])
         if merged["voice"].get("engine", "gemini") not in ("gemini", "kokoro"):
             raise ValueError("voice.engine must be gemini or kokoro")
+        from .lang import LANGS
+        if merged["voice"].get("language", "en") not in LANGS:
+            raise ValueError("voice.language must be en, ur or hi")
+        if merged["voice"].get("language", "en") != "en" and merged["voice"].get("engine", "gemini") != "gemini":
+            raise ValueError("Urdu and Hindi need the Gemini voice (voice.engine = gemini)")
     except (ValueError, TypeError, KeyError) as e:
         raise HTTPException(400, str(e))
     brand.PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")

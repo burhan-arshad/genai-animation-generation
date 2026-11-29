@@ -158,7 +158,7 @@ class Story(BaseModel):
 
 # ---------- narration timing ----------
 def _norm(w) -> str:
-    return re.sub(r"[^a-z0-9']+", "", str(w).lower())
+    return re.sub(r"[^a-z0-9'\u0900-\u0963\u0966-\u097f\u0620-\u064a\u066e-\u06d3\u06fa-\u06ff]+", "", str(w).lower())   # Latin, Urdu and Hindi words
 
 
 class Timing:

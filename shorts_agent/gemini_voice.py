@@ -25,7 +25,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from . import brand, llm
+from . import brand, lang, llm
 from .config import REPO
 from .speech_text import speakable
 
@@ -201,12 +201,14 @@ def direction_for(plan: VoicePlan, idxs: list[int], intensity: str) -> str:
             f"pace {pace}, brisk Shorts narration. Line by line: {notes}")
 
 
-def prompt_for(persona: str, direction: str, text: str, simple: bool = False, tags: bool = False) -> str:
+def prompt_for(persona: str, direction: str, text: str, simple: bool = False, tags: bool = False, language: str = "") -> str:
+    """language: what the transcript is written in ('' = English), e.g. 'Urdu, with a natural Pakistani accent'."""
     if simple:
-        return f"Say this naturally, with real feeling, like a storyteller: {text}"
+        return f"Say this naturally in {language}, with real feeling, like a storyteller: {text}" if language else f"Say this naturally, with real feeling, like a storyteller: {text}"
     note = " Words in [square brackets] are acting directions for you: act them, never say them." if tags else ""
+    spoken = f"\nThe transcript is in {language}: speak it fluently, like a native speaker of that language." if language else ""
     return (f"You are voicing {persona}.\nPerformance for this part: {direction}\n"
-            "Speak ONLY the words of the transcript below, exactly as written. Do not read these instructions." + note + "\n\nTranscript:\n" + text)
+            "Speak ONLY the words of the transcript below, exactly as written. Do not read these instructions." + note + spoken + "\n\nTranscript:\n" + text)
 
 
 # ───────────── Gemini TTS ─────────────
@@ -343,6 +345,10 @@ def synthesize(project: Path) -> float:
     s = settings()
     script = json.loads((project / "script.json").read_text(encoding="utf-8"))
     lines = [l["text"] for l in script["lines"]]
+    code = script.get("language") or "en"
+    if code != lang.code():
+        raise RuntimeError(f"the channel language is {lang.info()['label']} but this script is {lang.info(code)['label']}: take the video back to the fact-check step so it is translated")
+    language = lang.tts_name(code)
     plan, directed = make_plan(script, s["direct"], s["intensity"])
     max_scenes = max(1, min(8, int(os.getenv("VOICE_SEGMENTS", "5") or 5))) if s["direct"] else 1
     cut = scenes(plan, lines, max_scenes)
@@ -353,8 +359,8 @@ def synthesize(project: Path) -> float:
         text = " ".join(spoken[i] for i in idxs)
         words = len(text.split())
         d = direction_for(plan, idxs, s["intensity"])
-        audio = trim(synth(prompt_for(s["persona"], d, text), prompt_for(s["persona"], d, text, simple=True), s["voice"], words / 2.8,
-                           prompt_for(s["persona"], d, tagged(plan, idxs, spoken), tags=True)))
+        audio = trim(synth(prompt_for(s["persona"], d, text, language=language), prompt_for(s["persona"], d, text, simple=True, language=language), s["voice"], words / 2.8,
+                           prompt_for(s["persona"], d, tagged(plan, idxs, spoken), tags=True, language=language)))
         print(f"[voice] scene {k + 1}/{len(cut)}: lines {idxs[0]}-{idxs[-1]}, {len(audio) / 2 / RATE:.1f} s")
         pcm += audio + silence(float(script.get("gap", 0.18)) + (0.12 if k < len(cut) - 1 else 0))
     pcm += silence(float(script.get("outro", 1.2)))
@@ -379,17 +385,23 @@ def load_plan(project: Path) -> dict[int, dict]:
 
 
 # ───────────── dashboard and command line ─────────────
-def sample(name: str, persona: str | None = None, intensity: str | None = None) -> Path:
-    """A short audition of one actor, acting the first lines of a story (brand/assets/gemini_<Name>.wav)."""
+def sample_path(name: str, code: str = "en") -> Path:
+    return ASSETS / (f"gemini_{name}.wav" if code == "en" else f"gemini_{name}_{code}.wav")
+
+
+def sample(name: str, persona: str | None = None, intensity: str | None = None, code: str | None = None) -> Path:
+    """A short audition of one actor, acting the first lines of a story (brand/assets/gemini_<Name>.wav, gemini_<Name>_<ur|hi>.wav)."""
     if name not in VOICES:
         raise ValueError("unknown voice")
+    code = code if code in lang.LANGS else lang.code()
     s = settings()
     persona, intensity = persona or s["persona"], intensity or s["intensity"]
     d = f"{INTENSITY[intensity]}. Feelings in order: curious, then tense, then amused. Pace normal, brisk Shorts narration."
-    text = speakable(SAMPLE_TEXT)
-    pcm = synth(prompt_for(persona, d, text), prompt_for(persona, d, text, simple=True), name, len(text.split()) / 2.8)
+    text = speakable(lang.SAMPLES.get(code, SAMPLE_TEXT))
+    language = lang.tts_name(code)
+    pcm = synth(prompt_for(persona, d, text, language=language), prompt_for(persona, d, text, simple=True, language=language), name, len(text.split()) / 2.8)
     ASSETS.mkdir(parents=True, exist_ok=True)
-    out = ASSETS / f"gemini_{name}.wav"
+    out = sample_path(name, code)
     write_wav(out, trim(pcm))
     return out
 

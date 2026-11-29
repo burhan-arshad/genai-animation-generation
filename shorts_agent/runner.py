@@ -64,7 +64,14 @@ def run_pipeline(project: Path, out_name: str = "out", only: list[str] | None = 
                 timings[label] = render_parallel(project, out_name)
                 continue
         if label == "voice":
-            from . import gemini_voice
+            from . import gemini_voice, lang
+            if lang.code() != "en":                       # Kokoro cannot speak Urdu: never fall back to it for an Urdu or Hindi channel
+                if not gemini_voice.wanted():
+                    raise RuntimeError(f"{lang.info()['label']} videos need the Gemini voice: set the voice engine to Gemini (Brand tab) and GEMINI_API_KEY in .env")
+                timings[label] = gemini_voice.synthesize(project)
+                from .brand import apply_voice_fx
+                apply_voice_fx(project)
+                continue
             if gemini_voice.wanted():
                 try:
                     timings[label] = gemini_voice.synthesize(project)

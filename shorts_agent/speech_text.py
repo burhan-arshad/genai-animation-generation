@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 _URL = re.compile(r"https?://\S+|www\.\S+", re.I)
-_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]")
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
 _DASH_PAUSE = re.compile(r"\s*[\u2012\u2013\u2014\u2015\u2212]+\s*|\s+-+\s+|\s*-{2,}\s*")     # long dashes, a spaced hyphen, a double hyphen: a pause
 _INNER_HYPHEN = re.compile(r"(?<=\w)[-\u2010\u2011](?=\w)")                                   # twenty-five, ten-foot: two words
 _LONE_HYPHEN = re.compile(r"(?<!\w)-+|-+(?!\w)")                                                # a hyphen that joins nothing

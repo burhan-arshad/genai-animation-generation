@@ -42,7 +42,7 @@ export const captionList = () => caps.map((c) => ({ ...c, words: [{ txt: c.text 
 /** draw one caption text at x, y (also used by the style sheet) */
 export function captionText(text, x = 540, y = CAP.y, sc = 1) {
   const size = CAP.size;
-  ctx.save(); ctx.font = `900 ${size}px Inter`; ctx.letterSpacing = '0px';
+  ctx.save(); ctx.font = `900 ${size}px Inter, 'Segoe UI', 'Noto Naskh Arabic', 'Noto Sans Arabic', 'Nirmala UI', 'Noto Sans Devanagari', Arial, sans-serif`; ctx.letterSpacing = '0px';
   const fit = Math.min(1, CAP.maxW / ctx.measureText(text).width);
   ctx.translate(x, y); ctx.scale(sc * fit, sc * fit); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillText(text, 3, 9);
@@ -54,3 +54,4 @@ export function drawCaption(t) {
   const c = caps.find((c) => t >= c.s && t < c.e); if (!c) return;
   const lt = t - c.s; captionText(c.text, 540, CAP.y, lt < 0.1 ? lerp(0.86, 1, eob(seg(lt, 0, 0.1))) : 1);
 }
+

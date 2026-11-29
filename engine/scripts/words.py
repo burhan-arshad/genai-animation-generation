@@ -10,11 +10,12 @@ or missed share the time between their matched neighbours, by length. Also write
 No Whisper (not installed, or its model can't download)? After voice.py the line times are exact anyway, so each
 line's words are spread inside it by length, with pauses at commas and full stops (within ~0.1-0.2 s of the speech).
 """
-import argparse, json, re, subprocess
+import argparse, json, os, re, subprocess
 from difflib import SequenceMatcher
 from pathlib import Path
 
-norm = lambda w: re.sub(r'[^a-z0-9]+', '', w.lower())
+# letters of any script (Latin, Urdu/Arabic, Devanagari) count; punctuation and Arabic diacritics do not
+norm = lambda w: re.sub(r"[^a-z0-9\u0900-\u0963\u0966-\u097f\u0620-\u064a\u066e-\u06d3\u06fa-\u06ff]+", '', re.sub('[\u064b-\u065f\u0670\u0640]', '', w.lower().replace('\u064a', '\u06cc').replace('\u0643', '\u06a9')))
 
 
 def align(script_words, heard, t0, t1):
@@ -47,7 +48,7 @@ def inline_fallback(P, S):
             d = (hi - lo) * wt / tot; speak = d - (hi - lo) * (wt - len(norm(w)) - 2.5) / tot
             words.append({'w': w, 'line': i, 's': round(c, 3), 'e': round(c + speak * 0.92, 3)}); c += d
     (P / 'data/words.json').write_text(json.dumps(words, indent=1))
-    (P / 'data/words.txt').write_text('\n'.join(f"{w['s']:7.2f} {w['e']:7.2f}  L{w['line']:<2d} {w['w']}" for w in words))
+    (P / 'data/words.txt').write_text('\n'.join(f"{w['s']:7.2f} {w['e']:7.2f}  L{w['line']:<2d} {w['w']}" for w in words), encoding='utf-8')
     print(f'data/words.json: {len(words)} words (spread inside the voice line times)')
 
 
@@ -56,7 +57,8 @@ def main():
     P = Path(a.project); S = json.loads((P / 'script.json').read_text())
     try:
         from faster_whisper import WhisperModel
-        model = WhisperModel('small.en', device='cpu', compute_type='int8')
+        lang = S.get('language') or 'en'    # an Urdu / Hindi video: the multilingual model, told the language
+        model = WhisperModel(os.getenv('WHISPER_MODEL') or ('small.en' if lang == 'en' else 'small'), device='cpu', compute_type='int8')
     except Exception as e:
         if a.audio or not (P / 'data/lines.json').exists():
             raise SystemExit(f'Whisper is needed for your own recording and could not load: {e}')
@@ -67,7 +69,7 @@ def main():
     try:   # decode with ffmpeg ourselves (avoids PyAV version problems), 16 kHz mono float32
         import numpy as np
         raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(P / 'data/narration.wav'), '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'], capture_output=True, check=True).stdout
-        segs, _ = model.transcribe(np.frombuffer(raw, dtype=np.float32), word_timestamps=True, vad_filter=False)
+        segs, _ = model.transcribe(np.frombuffer(raw, dtype=np.float32), word_timestamps=True, vad_filter=False, **({} if lang == 'en' else {'language': lang}))
         heard = [(w.word.strip(), w.start + 0.04, w.end) for s in segs for w in s.words]   # Whisper starts run a little early
     except Exception as e:
         if a.audio or not (P / 'data/lines.json').exists():
@@ -87,9 +89,10 @@ def main():
         L = json.loads((P / 'data/lines.json').read_text())['lines']
         for w in words: lo, hi = L[w['line']]['start'], L[w['line']]['end']; w['s'] = round(min(max(w['s'], lo), hi), 3); w['e'] = round(min(max(w['e'], w['s']), hi), 3)
     (P / 'data/words.json').write_text(json.dumps(words, indent=1))
-    (P / 'data/words.txt').write_text('\n'.join(f"{w['s']:7.2f} {w['e']:7.2f}  L{w['line']:<2d} {w['w']}" for w in words))
+    (P / 'data/words.txt').write_text('\n'.join(f"{w['s']:7.2f} {w['e']:7.2f}  L{w['line']:<2d} {w['w']}" for w in words), encoding='utf-8')
     print(f'data/words.json: {len(words)} words (Whisper heard {len(heard)})')
 
 
 if __name__ == '__main__':
     main()
+

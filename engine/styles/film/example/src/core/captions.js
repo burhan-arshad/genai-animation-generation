@@ -50,7 +50,7 @@ export const captionList = () => caps.map((c) => ({ ...c, words: [{ txt: c.text 
 
 export function captionText(g, text, x = W / 2, y = CAP.y, sc = 1) {
   const size = CAP.size;
-  g.save(); g.font = `900 ${size}px Inter, sans-serif`; g.letterSpacing = '0px';
+  g.save(); g.font = `900 ${size}px Inter, 'Segoe UI', 'Noto Naskh Arabic', 'Noto Sans Arabic', 'Nirmala UI', 'Noto Sans Devanagari', Arial, sans-serif`; g.letterSpacing = '0px';
   const fit = Math.min(1, CAP.maxW / g.measureText(text).width);
   g.translate(x, y); g.scale(sc * fit, sc * fit); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
   g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillText(text, 3, WIDE ? 6 : 9);

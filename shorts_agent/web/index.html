@@ -137,6 +137,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mut)}
     <div class="field"><label>Tagline</label><input id="btag"></div>
     <div class="field"><label>Host look</label><select id="bpreset"></select></div>
     <div class="field"><label>Host appears</label><select id="bappear"><option value="first">Only at the start</option><option value="first_last">Start and end</option><option value="none">Never</option></select></div>
+    <div class="field"><label>Video language</label><select id="blang"><option value="en">English</option><option value="ur">Urdu (اردو)</option><option value="hi">Hindi (हिन्दी)</option></select><span class="hint">One language per channel (make a new channel, or a copy of this project, for another language). The research and the fact-check always run in English; for Urdu or Hindi the verified script is translated just before the voice. Needs the Gemini voice. Applies to new videos.</span></div>
     <div class="field"><label>Voice engine</label><select id="bveng"><option value="gemini">Gemini: an actor that acts the story (best)</option><option value="kokoro">Kokoro: local voice (free, flat)</option></select></div>
     <div id="bgbox">
       <div class="field"><label>Actor (Gemini voice)</label><div class="row"><select id="bgv" style="flex:1"></select><button id="bgplay">Listen</button></div><span class="hint">Pick the actor. "Listen" makes a short sample with the character below (one voice request, the first time; Shift+click makes a new one).</span></div>
@@ -374,18 +375,23 @@ async function loadBrand(){
   const vs=v.includes(B.voice.name)?v:[B.voice.name,...v];
   $('#bvoice').innerHTML=vs.map(n=>`<option ${n===B.voice.name?'selected':''}>${n}</option>`).join('');
   $('#bspeed').value=B.voice.speed;$('#bnote').value=B.audience.writing_note;$('#badv').value=r.text;$('#bmsg').textContent='';
-  const gv=await api('/api/gemini_voices');
-  $('#bgv').innerHTML=gv.map(x=>`<option value="${x.name}" ${x.name===B.voice.gemini_voice?'selected':''}>${x.name} · ${x.tone}${x.sample?' ✓':''}</option>`).join('');
+  $('#blang').value=B.voice.language||'en';
+  await loadGV(B.voice.gemini_voice);
   $('#bveng').value=B.voice.engine||'gemini';$('#bgpersona').value=B.voice.persona||'';$('#bgint').value=B.voice.intensity||'normal';$('#bgdir').value=String(B.voice.direct??'1');engToggle();
 }
+async function loadGV(sel){
+  const gv=await api('/api/gemini_voices?lang='+$('#blang').value);sel=sel||$('#bgv').value;
+  $('#bgv').innerHTML=gv.map(x=>`<option value="${x.name}" ${x.name===sel?'selected':''}>${x.name} · ${x.tone}${x.sample?' ✓':''}</option>`).join('');
+}
+$('#blang').onchange=()=>{if($('#blang').value!=='en')$('#bveng').value='gemini';engToggle();loadGV().catch(()=>{})};
 function engToggle(){const g=$('#bveng').value==='gemini';$('#bgbox').style.display=g?'':'none';$('#bkbox').style.display=g?'none':''}
 $('#bveng').onchange=engToggle;
 $('#bgplay').onclick=async e=>{
   const n=$('#bgv').value;
   try{
-    let r=await fetch('/api/gemini_voices/'+n+'/audio');
-    if(!r.ok||e.shiftKey){say('#bmsg','Making the sample (a few seconds)…');await api('/api/gemini_voices/'+n+'/sample',{persona:$('#bgpersona').value,intensity:$('#bgint').value})}
-    await new Audio('/api/gemini_voices/'+n+'/audio?'+Date.now()).play();say('#bmsg','');
+    let r=await fetch('/api/gemini_voices/'+n+'/audio?lang='+$('#blang').value);
+    if(!r.ok||e.shiftKey){say('#bmsg','Making the sample (a few seconds)…');await api('/api/gemini_voices/'+n+'/sample',{persona:$('#bgpersona').value,intensity:$('#bgint').value,language:$('#blang').value})}
+    await new Audio('/api/gemini_voices/'+n+'/audio?lang='+$('#blang').value+'&t='+Date.now()).play();say('#bmsg','');
   }catch(err){say('#bmsg','Error: '+err.message,1)}
 };
 $('#bplay').onclick=()=>new Audio('/api/voices/'+$('#bvoice').value+'/audio').play().catch(()=>say('#bmsg','No preview file for this voice',1));
@@ -395,7 +401,7 @@ $('#bsave').onclick=async()=>{
     D.channel.name=$('#bname').value;D.channel.tagline=$('#btag').value;
     D.character.preset=$('#bpreset').value;D.character.appear=$('#bappear').value;
     D.voice.name=$('#bvoice').value;D.voice.speed=parseFloat($('#bspeed').value)||1;D.audience.writing_note=$('#bnote').value;
-    D.voice.engine=$('#bveng').value;D.voice.gemini_voice=$('#bgv').value;D.voice.persona=$('#bgpersona').value;D.voice.intensity=$('#bgint').value;D.voice.direct=$('#bgdir').value;
+    D.voice.language=$('#blang').value;D.voice.engine=$('#bveng').value;D.voice.gemini_voice=$('#bgv').value;D.voice.persona=$('#bgpersona').value;D.voice.intensity=$('#bgint').value;D.voice.direct=$('#bgdir').value;
     await api('/api/brand',{text:JSON.stringify(D)},'PUT');
     say('#bmsg','Saved. New videos use it. To redo an old video, open it and choose "Go back to this step" = storyboarded.');
     $('#title').textContent=D.channel.name+' · dashboard';$('#badv').value=JSON.stringify(D,null,2);

@@ -78,9 +78,15 @@ def _advance(job: dict) -> str:
             generate(job["topic"], project)
         return "scripted"
     if s == "scripted":
+        from . import translate
+        translate.restore_english(project)                   # a video sent back here is fact-checked in English
         store.set_job(job["id"], fact_status=verify_project(project))
         return "verified"
     if s == "verified":
+        from . import lang, translate
+        if lang.code() != "en" and (job.get("kind") or "") == "episode":
+            raise Drop("series episodes are English only for now: set the video language to English (Brand tab)")
+        translate.translate_project(project)                 # Urdu / Hindi channel: the verified script is translated before the voice
         run_pipeline(project, "final", only=["voice", "words"])
         return "timed"
     if s == "timed":

@@ -63,7 +63,7 @@ def upload_defaults(key: str | None = None) -> dict:
 def build_metadata(project: Path, key: str | None = None) -> dict:
     u = upload_defaults(key)
     s = json.loads((project / "script.json").read_text(encoding="utf-8"))
-    title = re.sub(r"\s+", " ", s["title"]).strip()
+    title = re.sub(r"\s+", " ", s.get("title_local") or s["title"]).strip()
     if len(title) > 95:
         title = title[:95].rsplit(" ", 1)[0]
     footer = u.get("footer", "Narrated and animated with AI tools. The script is written from the sources above.")
@@ -88,7 +88,10 @@ def build_metadata(project: Path, key: str | None = None) -> dict:
         title = title[:95].rsplit(" ", 1)[0] if len(title) > 95 else title
         nxt = f" Next: {ser['next_title']}." if ser.get("next_title") else ""
         desc = "\n\n".join([ser.get("logline", ""), f"Episode {ser['ep']} of {ser['eps']}.{nxt}", footer, u.get("hashtags", "#mystery").replace("#shorts", "").strip()])
-    return {"title": title, "description": desc[:4900], "tags": tags}
+    meta = {"title": title, "description": desc[:4900], "tags": tags}
+    if s.get("language"):
+        meta["defaultLanguage"] = meta["defaultAudioLanguage"] = s["language"]
+    return meta
 
 
 
@@ -218,3 +221,4 @@ if __name__ == "__main__":
             upload_ready(args.limit, args.job, args.mode, args.at)
     except UploadError as e:
         sys.exit(f"UPLOAD FAILED: {e}")
+
