@@ -58,6 +58,9 @@ FIELDS = [
     ("render_workers", "Parallel render workers", "number", "3", "", "render", "RENDER_WORKERS"),
     ("min_score", "Minimum quality score (0-100)", "number", "70", "Fact-check 30, quality check 25, storyboard 30, duration 10, thumbnail 5.", "quality", None),
     ("hold_below", "Hold a video below the minimum", "select:1,0", "1", "1 = it is not uploaded; you see why and press Upload now or Schedule yourself.", "quality", None),
+    ("hold_voice", "Hold a video whose voice fell back to Kokoro", "select:1,0", "1", "1 = when the Gemini voice failed and the plain local voice (no emotions) was used, the video is not uploaded; you press Upload now yourself or make it again.", "quality", None),
+    ("length_test", "Length test: half of the videos are shorter", "select:1,0", "1", "1 = every second video is written short (the words below, about 30-38 s), the others as usual. After about 8 videos of each kind the Video length comparison in Analytics shows which holds viewers better. Switch it off afterwards.", "quality", "LENGTH_TEST"),
+    ("short_words", "Words of a shorter video", "text", "66-80", "About half a second per word. Used only when the length test is on.", "quality", "SHORT_WORDS"),
     ("sched_tz", "Time zone of the schedule", "text", "UTC", "For example UTC, America/New_York, Europe/London, Asia/Karachi.", "publish", "SCHEDULE_TZ"),
     ("sched_times", "Publish times (24-hour, in that time zone)", "text", "18:00", "Comma separated, for example 18:00 or 09:30, 18:00.", "publish", "SCHEDULE_TIMES"),
     ("sched_window", "Spread extra publish times inside", "text", "09:00-22:00",
@@ -281,6 +284,11 @@ def publish_ready(cfg: dict, notes: list[str]) -> str:
     for r in store.db().execute("SELECT * FROM jobs WHERE status='ready' ORDER BY id").fetchall():
         job = dict(r)
         sc, why = quality.score(job)
+        vf = quality.voice_fallback(job)
+        if vf and cfg["hold_voice"] == "1":
+            store.set_job(job["id"], score=sc, note="hold: the Gemini voice failed and the plain Kokoro voice was used (no emotions): " + vf[:160])
+            notes.append(f"Held job {job['id']} ({job['topic']}): the Gemini voice failed ({vf[:120]}).")
+            continue
         if cfg["hold_below"] == "1" and sc < int(cfg["min_score"]):
             store.set_job(job["id"], score=sc, note=f"hold: score {sc} is below {cfg['min_score']}: " + "; ".join(why))
             notes.append(f"Held job {job['id']} ({job['topic']}): quality score {sc}. {'; '.join(why)[:200]}")

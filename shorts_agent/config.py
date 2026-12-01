@@ -11,6 +11,12 @@ REPO = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 
 
+def is_placeholder(v: str | None) -> bool:
+    """Empty, or still the text of .env.example (add_your_key_here, YOUR_ACCOUNT ...): the value was never filled in."""
+    v = (v or "").strip().strip("'\"")
+    return not v or v.lower().startswith(("add_your", "add_password", "your_", "changeme")) or "YOUR_ACCOUNT" in v or "/accounts/account/" in v
+
+
 def _path(name: str, default: Path) -> Path:
     """Empty or missing env var -> default (an empty value in .env must not become Path('.'))."""
     v = (os.getenv(name) or "").strip().strip('"')

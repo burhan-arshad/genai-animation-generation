@@ -52,7 +52,7 @@ function face(g, st, look, skin) {
   if (hasG) { g.beginPath(); g.moveTo(-3, ey); g.lineTo(3, ey); g.strokeStyle = ink; g.lineWidth = 2.6; g.stroke(); }
   // brows
   ex.forEach((x, i) => {
-    const [lift, tilt] = B[i], o = i === 0 ? -1 : 1, y = -147 + lift;
+    const [lift, tilt] = B[i], o = i === 0 ? -1 : 1, y = -147 + lift - (st.accent || 0) * 2.2;
     g.beginPath(); g.moveTo(x + o * 9, y - tilt * 0.3);
     g.quadraticCurveTo(x, y - 4 - Math.abs(tilt) * 0.15, x - o * 9, y + tilt * 0.55);
     g.strokeStyle = brow; g.lineWidth = 3; g.lineCap = 'round'; g.stroke();
@@ -254,3 +254,4 @@ export function drawEmote(g, kind, age) {
   g.restore();
 }
 const eobPop = (t) => { t = Math.max(0, Math.min(1, t)); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+

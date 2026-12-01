@@ -14,6 +14,14 @@ def _read(p: Path):
         return None
 
 
+def voice_fallback(job: dict) -> str:
+    """Why the Gemini voice failed for this video and the plain local voice was used ('' = the voice was as chosen)."""
+    try:
+        return (PROJECTS_ROOT / job["slug"] / "data" / "voice_fallback.txt").read_text(encoding="utf-8").strip() or "the Gemini voice failed"
+    except OSError:
+        return ""
+
+
 def score(job: dict) -> tuple[int, list[str]]:
     project = PROJECTS_ROOT / job["slug"]
     s, why = 0, []

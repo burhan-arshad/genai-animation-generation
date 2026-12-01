@@ -3,6 +3,7 @@
 import { W, H, WIDE, TAU, clamp, lerp, seg, eo, eio, eob, ease, rnd, circ, ell, rr, shade, alpha } from './util.js';
 import { drawPerson, personShadow, armAngles, drawEmote, EMOTES, ARMS } from './people.js';
 import { drawProp, propSize } from './props.js';
+import { speech } from './timing.js';
 import { makeSet, WW } from './worlds.js';
 import { drawFx, vignette, lightWash, grain, makeGrainTile, grade } from './fx.js';
 
@@ -76,12 +77,16 @@ export function createFilm({ story, hero, makeCanvas }) {
   const place = (g, cam, p) => { const z = 1 + (cam.z - 1) * p, cx = 1200 + (cam.x - 1200) * p, cy = 960 + (cam.y - 960) * p; g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-cx, -cy); };
 
   // ---- acting ----
-  const poseAt = (keys, t) => { // keys: [{t, pose}] -> angles
+  const poseAt = (keys, t, ph = 0) => { // keys: [{t, pose}] -> angles: eased, with a follow-through after a change and a hold that is never perfectly still
     let i = 0; while (i + 1 < keys.length && keys[i + 1].t <= t) i++;
     const cur = armAngles(keys[i].pose, t), prev = armAngles(keys[Math.max(0, i - 1)].pose, t);
-    const u = i === 0 ? 1 : eob(clamp((t - keys[i].t) / 0.36));
-    return [lerp(prev[0], cur[0], u), lerp(prev[1], cur[1], u)];
+    const age = t - keys[i].t, u = i === 0 ? 1 : eob(clamp(age / 0.36));
+    let a = lerp(prev[0], cur[0], u), b = lerp(prev[1], cur[1], u);
+    if (i > 0 && age < 1) { const k = Math.min(1, (Math.abs(cur[0] - prev[0]) + Math.abs(cur[1] - prev[1])) / 90), d = Math.exp(-age * 5.5); a += Math.sin(age * 13 + 1) * d * 3 * k; b += Math.sin(age * 16) * d * 7 * k; }   // the forearm and the hand swing on after the arm has arrived
+    return [a + Math.sin(t * 1.3 + ph * 1.7) * 1.2, b + Math.sin(t * 1.9 + ph) * 1.7];
   };
+  /** where a person looks: a small, quick shift of the eyes every couple of seconds (a fixed stare looks dead) */
+  const gaze = (a, t, ph) => { const k = Math.floor(t / 1.9 + ph); return [(a.look_x ?? 0.3) + (rnd(k * 3.7 + ph) - 0.5) * 0.6, (rnd(k * 5.1 + ph) - 0.5) * 0.45]; };
   function armKeys(a, side, sh) {
     const base = a.arms && typeof a.arms === 'object' && !Array.isArray(a.arms) ? a.arms[side] : a.arms, keys = [{ t: -1e9, pose: base || 'down' }];
     (a.beats || []).forEach((b) => { const v = b.arms && typeof b.arms === 'object' && !Array.isArray(b.arms) ? b.arms[side] : b.arms; if (v) keys.push({ t: b.t, pose: v }); });
@@ -115,14 +120,21 @@ export function createFilm({ story, hero, makeCanvas }) {
     g.save(); g.translate(wxp, wy);
     g.save(); g.scale(sc * 1.1, sc * 1.1); personShadow(g, 40); g.restore();
     g.translate(0, f.dy - (f.moving ? Math.abs(Math.sin(t * 9)) * 9 : 0)); g.scale(sc * U * f.pop * (f.face === 'l' ? -1 : 1), sc * U * f.pop);
-    const keysL = armKeys(a, 'l', sh), keysR = armKeys(a, 'r', sh);
-    let armL = poseAt(keysL, t), armR = poseAt(keysR, t);
-    if (f.talking && !(a.arms && a.arms !== 'down')) armR = [lerp(8, 70, 0.5 + 0.5 * Math.sin(t * 1.9)), lerp(6, 55, 0.5 + 0.5 * Math.sin(t * 1.9))];
+    const keysL = armKeys(a, 'l', sh), keysR = armKeys(a, 'r', sh), ph = [...a.who].reduce((s, c) => s + c.charCodeAt(0), 0) * 0.37 % 6.28;
+    let armL = poseAt(keysL, t, ph), armR = poseAt(keysR, t, ph + 1.3);
+    const sp = f.talking ? speech(t) : null;                              // the real words: mouth, nods, eyebrows and hands follow them
+    if (f.talking && !(a.arms && a.arms !== 'down')) {
+      if (sp) {                                                          // the stressed words lift a hand, it settles back when the stress fades
+        const k = eio(clamp(sp.energy * 1.25)), lift = (q) => [lerp(8, 78, q) + Math.sin(t * 2.6) * 4 * q, lerp(6, 64, q) + Math.sin(t * 3.4 + 1) * 5 * q];
+        armR = lift(k * (0.35 + 0.65 * sp.mix)); armL = lift(k * (0.35 + 0.65 * (1 - sp.mix)) * 0.8);
+      } else armR = [lerp(8, 70, 0.5 + 0.5 * Math.sin(t * 1.9)), lerp(6, 55, 0.5 + 0.5 * Math.sin(t * 1.9))];
+    }
     if (f.moving) { const sw = Math.sin(t * 9) * 26; if (a.arms == null || (armL[0] < 20)) armL = [armL[0] + sw, armL[1]]; if (armR[0] < 20) armR = [armR[0] - sw, armR[1]]; }
     const held = a.held || {};
-    const idle = (a.who.length * 1.7) % 6, sway = Math.sin(t * 1.25 + idle) * 1.6, talkBob = f.talking ? Math.abs(Math.sin(t * 8 + idle)) * 2.2 : 0;
-    const st = { mood: f.mood, armL, armR, legs: f.moving ? 'walk' : (a.legs || 'stand'), phase: t * 9, lean: f.lean, headTilt: sway + (f.talking ? Math.sin(t * 3.1) * 2 : 0), headDy: -talkBob, t, blink: ((t + (a.who.length * 0.37)) % 3.3) < 0.13 ? 1 : 0,
-      talk: f.talking ? 0.35 + 0.65 * Math.abs(Math.sin(t * 16 + a.who.length)) : 0, look: [a.look_x ?? 0.3, 0],
+    const idle = ph, sway = Math.sin(t * 1.25 + idle) * 1.6, talkBob = f.talking ? (sp ? sp.accent * 2.4 : Math.abs(Math.sin(t * 8 + idle)) * 2.2) : 0;
+    const st = { mood: f.mood, armL, armR, legs: f.moving ? 'walk' : (a.legs || 'stand'), phase: t * 9, lean: f.lean + (f.moving ? 0 : Math.sin(t * 0.8 + idle) * 0.8), accent: sp ? sp.accent : 0,
+      headTilt: sway + (f.talking ? (sp ? Math.sin(t * 2.2) * 1.1 + sp.accent * 1.6 * Math.sin(t * 1.3 + idle) : Math.sin(t * 3.1) * 2) : 0), headDy: -talkBob, t, blink: ((t + (a.who.length * 0.37)) % 3.3) < 0.13 ? 1 : 0,
+      talk: f.talking ? (sp ? sp.open : 0.35 + 0.65 * Math.abs(Math.sin(t * 16 + a.who.length))) : 0, look: gaze(a, t, idle),
       onHand: (side, hx, hy) => { const nm = held[side]; if (!nm) return; g.save(); g.translate(hx, hy); if (f.face === 'l') g.scale(-1, 1); g.scale((a.held_s || 0.55) / U * (f.face === 'l' ? 1 : 1), (a.held_s || 0.55) / U); drawProp(g, nm, { t, text: a.held_text }, custom); g.restore(); } };
     st.armL = typeof st.armL === 'object' ? st.armL : ARMS.down; st.armR = typeof st.armR === 'object' ? st.armR : ARMS.down;
     drawPerson(g, look, st);
@@ -218,12 +230,17 @@ export function createFilm({ story, hero, makeCanvas }) {
     if (!prev || tr === 'cut' || k >= 1) { renderShot(g, sh, t); return; }
     const pe = prev.end - 1e-3;
     if (tr === 'fade') { if (k < 0.5) { renderShot(g, prev, pe); g.fillStyle = `rgba(0,0,0,${k * 2})`; } else { renderShot(g, sh, t); g.fillStyle = `rgba(0,0,0,${2 - k * 2})`; } g.fillRect(0, 0, W, H); return; }
-    if (tr === 'whip') {
-      const half = k < 0.5, e = eio(half ? k * 2 : (k - 0.5) * 2); g.save(); g.translate(half ? -e * (W * 0.7) : (1 - e) * (W * 0.7), 0); renderShot(g, half ? prev : sh, half ? pe : t); g.restore();
-      g.fillStyle = `rgba(255,255,255,${0.16 * Math.sin(k * Math.PI)})`; for (let y = 0; y < H; y += 60) g.fillRect(0, y + (rnd(y) * 30), W, 6 + rnd(y + 4) * 8); return;
+    if (tr === 'whip' && makeCanvas) {                                  // a whip pan: both shots ride one strip across the screen, drawn a few times along the move (motion blur)
+      const A = makeCanvas(W, H), B = makeCanvas(W, H); renderShot(A.getContext('2d'), prev, pe); renderShot(B.getContext('2d'), sh, t);
+      g.fillStyle = '#10131f'; g.fillRect(0, 0, W, H);
+      for (let s = 0; s < 16; s++) {                                    // 16 samples a few hundredths apart: a smooth streak, not ghost copies
+        const e = eio(clamp(k - s * 0.009)); g.save(); g.globalAlpha = 1 / (s + 1);
+        g.drawImage(A, -e * W, 0); g.drawImage(B, (1 - e) * W, 0); g.restore();
+      }
+      return;
     }
-    if (tr === 'wipe') { renderShot(g, prev, pe); g.save(); g.beginPath(); g.rect(0, 0, W * eio(k), H); g.clip(); renderShot(g, sh, t); g.restore(); return; }
-    if (tr === 'iris') { renderShot(g, prev, pe); g.save(); g.beginPath(); g.arc(W / 2, H / 2, eio(k) * 1250, 0, TAU); g.clip(); renderShot(g, sh, t); g.restore(); return; }
+    if (tr === 'wipe') { renderShot(g, prev, pe); g.save(); g.beginPath(); g.rect(0, 0, W * eio(k), H); g.clip(); renderShot(g, sh, t); g.restore(); g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(W * eio(k) - 4, 0, 8, H); return; }
+    if (tr === 'iris') { renderShot(g, prev, pe); g.save(); g.beginPath(); g.arc(W / 2, H / 2, eio(k) * 1250, 0, TAU); g.clip(); renderShot(g, sh, t); g.restore(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 10; g.beginPath(); g.arc(W / 2, H / 2, eio(k) * 1250, 0, TAU); g.stroke(); return; }
     if (tr === 'flash') { renderShot(g, sh, t); g.fillStyle = `rgba(255,255,255,${1 - k})`; g.fillRect(0, 0, W, H); return; }
     if (tr === 'dissolve' && makeCanvas) {
       const a = makeCanvas(W, H), b = makeCanvas(W, H); renderShot(b.getContext('2d'), prev, pe); renderShot(a.getContext('2d'), sh, t); g.drawImage(b, 0, 0); g.save(); g.globalAlpha = eio(k); g.drawImage(a, 0, 0); g.restore(); return;
@@ -255,3 +272,4 @@ export function createFilm({ story, hero, makeCanvas }) {
 
   return { draw, duration, shots: () => shots.map((s, i) => ({ id: s.id || 'S' + String(i + 1).padStart(2, '0'), at: +s.at.toFixed(3), end: +s.end.toFixed(3), note: s.note || '' })), cues, shotAt };
 }
+

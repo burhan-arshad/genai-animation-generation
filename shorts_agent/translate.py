@@ -94,10 +94,11 @@ def _cut(t: str, n: int) -> str:
 
 
 def translate_project(project: Path, code: str | None = None) -> bool:
-    """Translate project/script.json for the channel language. False = nothing to do (English, or already translated)."""
+    """Translate project/script.json for the channel language. False = nothing to do (English, or already translated).
+    An English channel puts the English back into a script that an earlier try had translated."""
     code = code or lang.code()
     if code == "en":
-        return False
+        return restore_english(project)
     f = project / "script.json"
     S = json.loads(f.read_text(encoding="utf-8"))
     if S.get("language") == code and all("text_en" in l for l in S["lines"]):

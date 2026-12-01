@@ -23,6 +23,8 @@ from zoneinfo import ZoneInfo
 import httpx
 from dotenv import load_dotenv
 
+from .config import is_placeholder
+
 load_dotenv()
 DB = Path(__file__).resolve().parent.parent / "usage.db"
 SAFETY_MARGIN = 2
@@ -278,7 +280,7 @@ def _gemini(model: str, req: dict):
     from google.genai import types
     if _client is None:
         key = os.getenv("GEMINI_API_KEY")
-        if not key:
+        if is_placeholder(key):
             raise Skip("GEMINI_API_KEY is not set")
         _client = genai.Client(api_key=key, http_options=_http_options(types))
     kw = {"tools": [types.Tool(google_search=types.GoogleSearch())]} if req["grounded"] else {}
@@ -303,7 +305,7 @@ def _gemini(model: str, req: dict):
 def _openai(provider: str, name: str, req: dict):
     P = re.sub(r"\W", "_", provider).upper()
     url, key = os.getenv(f"PROVIDER_{P}_URL"), os.getenv(f"PROVIDER_{P}_KEY")
-    if not (url and key):
+    if is_placeholder(url) or is_placeholder(key):
         raise Skip(f"PROVIDER_{P}_URL / PROVIDER_{P}_KEY are not set")
     if req["images"] or req["grounded"]:
         raise Skip("images and grounding are only supported on Gemini models")

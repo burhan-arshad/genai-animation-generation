@@ -66,6 +66,10 @@ def _query(an, start: str, end: str, filters: str, dimensions: str | None = None
 
 def refresh() -> dict:
     from googleapiclient.discovery import build
+    try:
+        snapshot_missing()
+    except Exception as e:
+        print(f"[analytics] features snapshot skipped ({type(e).__name__})")
     con = _con()
     by_vid = {r["youtube_id"]: r["id"] for r in con.execute("SELECT id, youtube_id FROM jobs WHERE status='uploaded' AND youtube_id IS NOT NULL")}
     if not by_vid:
@@ -147,6 +151,40 @@ def kind_of(text: str) -> str:
 
 
 def features(job: dict) -> dict:
+    """How the video looked. From its project folder; when that was cleaned away, from the snapshot saved at upload (jobs.feat)."""
+    live = _live_features(job)
+    if not live["words"] and job.get("feat"):
+        try:
+            snap = json.loads(job["feat"])
+            snap.update({k: live[k] for k in ("kind", "hook_type", "end_type", "quality_score", "tokens")})
+            snap["has_features"] = int(bool(snap.get("words")))
+            return snap
+        except ValueError:
+            pass
+    live["has_features"] = int(bool(live["words"]))
+    return live
+
+
+def snapshot(job: dict) -> bool:
+    """Save the features of a finished video in the job row, while its project folder is still there. False = nothing to save."""
+    live = _live_features(job)
+    if not live["words"]:
+        return False
+    for k in ("quality_score", "tokens"):
+        live.pop(k, None)
+    store.set_job(job["id"], feat=json.dumps(live))
+    return True
+
+
+def snapshot_missing() -> int:
+    """Snapshot every uploaded video that has none yet (called after each stats refresh and before a cleanup)."""
+    n = 0
+    for r in store.db().execute("SELECT * FROM jobs WHERE status='uploaded' AND (feat IS NULL OR feat='')").fetchall():
+        n += snapshot(dict(r))
+    return n
+
+
+def _live_features(job: dict) -> dict:
     p = PROJECTS_ROOT / job["slug"]
     sc, story, qa, vp = (_read(p / "script.json") or {}), (_read(p / "story.json") or {}), (_read(p / "qa.json") or {}), (_read(p / "data" / "voice_plan.json") or {})
     lines = [l.get("text", "") for l in sc.get("lines", [])]
@@ -291,8 +329,9 @@ def insights(rows: list[dict] | None = None) -> dict:
     rows = dataset() if rows is None else rows
     sc, need = _scored(rows), int(os.getenv("LEARN_MIN_VIDEOS", "8") or 8)
     groups, findings = [], []
+    featured = [r for r in sc if r.get("has_features", 1)]
     for key, label, grp, fn in DIMS:
-        gs = _groups(sc, fn)
+        gs = _groups(featured if grp in ("hook", "animation") else sc, fn)             # a video without saved features is not a "0 moving objects" video
         if not gs:
             continue
         groups.append({"key": key, "label": label, "group": grp, "values": gs})
@@ -304,7 +343,7 @@ def insights(rows: list[dict] | None = None) -> dict:
     order = sorted(sc, key=lambda r: -r["perf"])
     on = os.getenv("LEARN", "1") != "0"
     return {"videos": len(rows), "scored": len(sc), "needed": need, "learning": on, "ready": on and len(sc) >= need, "groups": groups,
-            "findings": findings, "top": [_slim(r) for r in order[:3]], "bottom": [_slim(r) for r in order[-3:][::-1]] if len(order) > 3 else []}
+            "unfeatured": len(sc) - len(featured), "findings": findings, "top": [_slim(r) for r in order[:3]], "bottom": [_slim(r) for r in order[-3:][::-1]] if len(order) > 3 else []}
 
 
 # ───────────── what the assistant takes from it ─────────────

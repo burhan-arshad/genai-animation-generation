@@ -58,11 +58,22 @@ def _reached(status: str, until: str | None) -> bool:
     return bool(until) and status in FLOW and until in FLOW and FLOW.index(status) >= FLOW.index(until)
 
 
+def length_arm(job: dict) -> str:
+    """The length test: 'short' for every second video (by job number) while LENGTH_TEST=1, else '' (the video is written as usual)."""
+    return "short" if os.getenv("LENGTH_TEST") == "1" and (job.get("kind") or "") != "episode" and int(job["id"]) % 2 == 0 else ""
+
+
 def advance(job: dict) -> str:
     if (job.get("kind") or "") == "episode":
         from . import series
         with series.episode_env():
             return _advance(job)
+    if length_arm(job):
+        os.environ["SCRIPT_SHORT"] = "1"
+        try:
+            return _advance(job)
+        finally:
+            os.environ.pop("SCRIPT_SHORT", None)
     return _advance(job)
 
 def _advance(job: dict) -> str:

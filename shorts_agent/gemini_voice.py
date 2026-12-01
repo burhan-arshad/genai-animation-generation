@@ -26,7 +26,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from . import brand, lang, llm
-from .config import REPO
+from .config import REPO, is_placeholder
 from .speech_text import speakable
 
 RATE = 24000
@@ -80,7 +80,7 @@ def settings() -> dict:
 
 
 def wanted() -> bool:
-    return settings()["engine"] == "gemini" and bool(os.getenv("GEMINI_API_KEY")) and (os.getenv("VOICE_ENGINE") or "gemini").lower() != "kokoro"
+    return settings()["engine"] == "gemini" and not is_placeholder(os.getenv("GEMINI_API_KEY")) and (os.getenv("VOICE_ENGINE") or "gemini").lower() != "kokoro"
 
 
 # ───────────── the voice director ─────────────
@@ -215,7 +215,7 @@ def prompt_for(persona: str, direction: str, text: str, simple: bool = False, ta
 def tts_call(model: str, prompt: str, voice: str) -> bytes:
     """Gemini TTS via raw REST. Returns 16-bit mono PCM at 24 kHz."""
     key = os.getenv("GEMINI_API_KEY")
-    if not key:
+    if is_placeholder(key):
         raise llm.Skip("GEMINI_API_KEY is not set")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {
@@ -250,20 +250,40 @@ def tts_call(model: str, prompt: str, voice: str) -> bytes:
     return data
 
 
+def block_info(spec: str) -> str:
+    """Why a model is blocked (what the provider answered), from the usage database."""
+    try:
+        with llm._con() as con:
+            r = con.execute("SELECT kind, note FROM llm_blocks WHERE spec=?", (spec,)).fetchone()
+        return f"{r[0]}: {r[1][:160]}" if r else "no reason saved"
+    except Exception:
+        return "no reason saved"
+
+
 def synth(prompt_full: str, prompt_simple: str, voice: str, expected: float, prompt_tagged: str | None = None) -> bytes:
     models = [m.strip() for m in (os.getenv("GEMINI_TTS_MODELS") or os.getenv("GEMINI_TTS_MODEL") or DEFAULT_MODELS).split(",") if m.strip()]
     last: Exception | None = None
     dead: set[str] = set()
+    skipped: list[str] = []
+    tried = False
     for attempt in range(3):
         for spec in models:
-            if spec in dead or llm._blocked_until(spec) > time.time():
+            if spec in dead:
+                continue
+            until = llm._blocked_until(spec)
+            if until > time.time():
+                skipped.append(f"{spec} is blocked until {llm._when(until)} ({block_info(spec)})")
+                print(f"[voice] {skipped[-1]}")
                 dead.add(spec)
                 continue
             used, limit = llm._used_today(spec), llm._daily_limit(spec)
             if used >= limit - llm.SAFETY_MARGIN:
                 last = llm.BudgetExceeded(f"{spec}: {used}/{limit} voice requests used today")
+                skipped.append(str(last))
+                print(f"[voice] {last}")
                 dead.add(spec)
                 continue
+            tried = True
             try:
                 if attempt == 0:
                     prompt = prompt_tagged if (prompt_tagged and uses_tags(spec)) else prompt_full
@@ -295,6 +315,8 @@ def synth(prompt_full: str, prompt_simple: str, voice: str, expected: float, pro
                 return pcm
             last = RuntimeError(f"the voice returned {secs:.1f} s of audio for about {expected:.1f} s of text")
             print(f"[voice] {last}")
+    if not tried:
+        raise RuntimeError("no voice model can be used right now: " + " | ".join(skipped or ["no model is set in GEMINI_TTS_MODELS"]))
     raise last or RuntimeError("no voice model available")
 
 # ───────────── audio ─────────────

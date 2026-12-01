@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import brand, llm, niche, styles
-from .config import PROJECTS_ROOT, REPO, SKILL_DIR, SKILL_PY
+from .config import PROJECTS_ROOT, REPO, SKILL_DIR, SKILL_PY, is_placeholder
 
 RESULTS: list[tuple[str, str, str]] = []
 TASKS = ["research", "script", "factcheck", "judge", "storyboard", "storyboard_hard", "topics", "voice", "props","hook"]
@@ -73,9 +73,9 @@ def check_engine() -> None:
 def provider_ready(spec: str) -> tuple[bool, str]:
     provider, _ = llm._split(spec)
     if provider == "gemini":
-        return bool(os.getenv("GEMINI_API_KEY")), "GEMINI_API_KEY"
+        return not is_placeholder(os.getenv("GEMINI_API_KEY")), "GEMINI_API_KEY"
     P = re.sub(r"\W", "_", provider).upper()
-    return bool(os.getenv(f"PROVIDER_{P}_URL") and os.getenv(f"PROVIDER_{P}_KEY")), f"PROVIDER_{P}_URL and PROVIDER_{P}_KEY"
+    return not (is_placeholder(os.getenv(f"PROVIDER_{P}_URL")) or is_placeholder(os.getenv(f"PROVIDER_{P}_KEY"))), f"PROVIDER_{P}_URL and PROVIDER_{P}_KEY"
 
 
 def check_llm(ping: bool) -> set[str]:
@@ -153,3 +153,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

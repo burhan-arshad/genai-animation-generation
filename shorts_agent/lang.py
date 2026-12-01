@@ -5,6 +5,9 @@ when the channel is Urdu or Hindi the verified script is translated just before 
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from . import brand
 
 LANGS = {
@@ -28,6 +31,15 @@ def code() -> str:
 
 def info(c: str | None = None) -> dict:
     return LANGS[c or code()]
+
+
+def script_code(project) -> str:
+    """The language the project's script.json is written in (English until it is translated)."""
+    try:
+        c = json.loads((Path(project) / "script.json").read_text(encoding="utf-8")).get("language") or "en"
+    except (OSError, ValueError, AttributeError):
+        return "en"
+    return c if c in LANGS else "en"
 
 
 def tts_name(c: str | None = None) -> str:

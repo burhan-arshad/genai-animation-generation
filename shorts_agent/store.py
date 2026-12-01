@@ -11,7 +11,8 @@ EXTRA_COLUMNS = {"style": "TEXT DEFAULT 'history'", "fact_status": "TEXT", "qa_s
                  "approved": "INTEGER DEFAULT 0", "note": "TEXT", "youtube_id": "TEXT",
                  "tries": "INTEGER DEFAULT 0", "vision_status": "TEXT", "hook_type": "TEXT", "end_type": "TEXT",
                  "publish_at": "TEXT", "tokens": "INTEGER DEFAULT 0", "score": "INTEGER", "source": "TEXT",
-                 "series_id": "INTEGER", "ep_no": "INTEGER", "kind": "TEXT"}
+                 "series_id": "INTEGER", "ep_no": "INTEGER", "kind": "TEXT",
+                 "feat": "TEXT"}          # JSON: how the video looked (hook, length, shots ...), saved when it is uploaded so the stats survive a project cleanup
 
 
 def db() -> sqlite3.Connection:
@@ -73,3 +74,4 @@ def recent_hooks(n: int = 8) -> tuple[list[str], list[str]]:
     """Hook and ending formulas of the latest videos (newest first): the writer must not repeat them."""
     rows = db().execute("SELECT hook_type, end_type FROM jobs WHERE hook_type IS NOT NULL AND hook_type != '' ORDER BY id DESC LIMIT ?", (n,)).fetchall()
     return [r[0] for r in rows], [r[1] for r in rows if r[1]]
+

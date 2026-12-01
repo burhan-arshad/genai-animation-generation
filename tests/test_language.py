@@ -155,3 +155,44 @@ def test_the_upload_uses_the_local_title_and_language(tmp_path):
 def test_the_samples_are_per_language():
     assert gv.sample_path("Puck", "en").name == "gemini_Puck.wav" and gv.sample_path("Puck", "ur").name == "gemini_Puck_ur.wav"
     assert set(lang.SAMPLES) == {"ur", "hi"} and all(t.count(".") >= 2 for t in lang.SAMPLES.values())
+
+
+def test_a_channel_switched_back_to_english_gets_its_english_script_back(tmp_path, monkeypatch):
+    original = script(tmp_path)
+    gen, calls = fake_llm([GOOD])
+    monkeypatch.setattr(translate, "generate_structured", gen)
+    monkeypatch.setattr(translate.styles, "active", lambda: SimpleNamespace(caps_mode="auto"))
+    translate.translate_project(tmp_path, "ur")
+    assert lang.script_code(tmp_path) == "ur"
+    assert translate.translate_project(tmp_path, "en") is True and lang.script_code(tmp_path) == "en"
+    assert json.loads((tmp_path / "script.json").read_text()) == original and len(calls) == 1
+
+
+def test_a_translated_script_never_falls_back_to_kokoro(tmp_path, monkeypatch):
+    (tmp_path / "script.json").write_text(json.dumps({"title": "t", "language": "ur", "lines": [{"text": UR[0]}]}))
+    monkeypatch.setattr(lang, "code", lambda: "en")                       # the channel was switched back to English meanwhile
+    monkeypatch.setattr(gv, "wanted", lambda: True)
+
+    def boom(project):
+        raise RuntimeError("the channel language is English but this script is Urdu")
+
+    monkeypatch.setattr(gv, "synthesize", boom)
+    monkeypatch.setattr(runner, "run_stage", lambda *a, **k: pytest.fail("the Kokoro stage must not run for an Urdu script"))
+    with pytest.raises(RuntimeError, match="this script is Urdu"):
+        runner.run_pipeline(tmp_path, "final", only=["voice"])
+    monkeypatch.setattr(gv, "wanted", lambda: False)
+    with pytest.raises(RuntimeError, match="Urdu videos need the Gemini voice"):
+        runner.run_pipeline(tmp_path, "final", only=["voice"])
+
+
+def test_blocked_voice_models_are_named_with_their_reason(monkeypatch):
+    import time
+    monkeypatch.delenv("GEMINI_TTS_MODELS", raising=False)
+    monkeypatch.delenv("GEMINI_TTS_MODEL", raising=False)
+    monkeypatch.setattr(gv.llm, "_blocked_until", lambda spec: time.time() + 3600)
+    monkeypatch.setattr(gv, "block_info", lambda spec: "day: quota exceeded")
+    monkeypatch.setattr(gv, "tts_call", lambda *a: pytest.fail("a blocked model must not be called"))
+    with pytest.raises(RuntimeError) as e:
+        gv.synth("a", "b", "Puck", 3.0)
+    msg = str(e.value)
+    assert "no voice model can be used right now" in msg and "gemini-3.1-flash-tts-preview is blocked until" in msg and "gemini-2.5-flash-preview-tts is blocked until" in msg and "day: quota exceeded" in msg

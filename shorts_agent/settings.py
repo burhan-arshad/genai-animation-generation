@@ -6,7 +6,7 @@ import os
 import re
 
 from . import niche
-from .config import REPO
+from .config import REPO, is_placeholder
 
 ENV = REPO / ".env"
 CHAINS = ["RESEARCH", "SCRIPT", "FACTCHECK", "JUDGE", "VOICE", "TOPICS", "STORYBOARD", "STORYBOARD_HARD", "PROPS", "PROPS_HARD", "VISION", "HOOK"]
@@ -14,7 +14,14 @@ CHAINS = ["RESEARCH", "SCRIPT", "FACTCHECK", "JUDGE", "VOICE", "TOPICS", "STORYB
 # (key, label, kind, hint, group).  kind: text | number | secret | select:a,b,c | hidden
 FIELDS = [
     ("NICHE", "Niche", "hidden", "", "hidden"),
-    ("GEMINI_API_KEY", "Gemini API key", "secret", "Free key: aistudio.google.com/apikey", "ai"),
+    # every key the program uses (group "keys"): one place, a Test button each. A provider's URL is filled in by itself when its key is saved.
+    ("GEMINI_API_KEY", "Gemini API key", "secret", "Free key: aistudio.google.com/apikey. The AI model (backup), the voice and the vision check", "keys"),
+    ("PROVIDER_GROQ_KEY", "Groq API key", "secret", "Free key: console.groq.com/keys. Writes, researches and checks (models written groq:...)", "keys"),
+    ("PROVIDER_GROQ2_KEY", "Groq API key 2 (optional)", "secret", "A key from a second Groq account doubles the free limits (models written groq2:...)", "keys"),
+    ("PROVIDER_OPENROUTER_KEY", "OpenRouter API key", "secret", "Free key: openrouter.ai/keys (models written openrouter:...)", "keys"),
+    ("PROVIDER_CLOUDFLARE_KEY", "Cloudflare Workers AI API token", "secret", "dash.cloudflare.com > AI > Workers AI > Use REST API (models written cloudflare:...)", "keys"),
+    ("CLOUDFLARE_ACCOUNT_ID", "Cloudflare account ID", "text", "The 32-character id on the same Cloudflare page. The Cloudflare models need it with the token", "keys"),
+    ("TAVILY_API_KEY", "Tavily API key", "secret", "Free key: app.tavily.com. A second, independent source for the fact-check and the topic check", "keys"),
     ("GEMINI_MODEL", "AI model", "text", "Example: gemini-3.5-flash-lite", "ai"),
     ("GEMINI_TTS_MODELS", "Gemini voice models", "text", "Comma separated, tried in order. Empty = gemini-3.1-flash-tts-preview, gemini-2.5-flash-preview-tts", "ai"),
     ("PROJECTS_ROOT", "Folder where videos are saved", "text", "Empty = your home folder / faceless-shorts", "paths"),
@@ -36,6 +43,14 @@ FIELDS = [
     
 ] + [(f"GEMINI_MODEL_{c}", f"Models for {c.lower().replace('_', ' ')}", "text", "Comma separated, tried in order", "adv") for c in CHAINS]
 
+# what the Test button of a key pings: an AI provider (a model of that provider from your model lists) or Tavily
+TESTS = {"GEMINI_API_KEY": "gemini", "PROVIDER_GROQ_KEY": "groq", "PROVIDER_GROQ2_KEY": "groq2", "PROVIDER_OPENROUTER_KEY": "openrouter",
+         "PROVIDER_CLOUDFLARE_KEY": "cloudflare", "TAVILY_API_KEY": "tavily"}
+PROVIDER_URLS = {"GROQ": "https://api.groq.com/openai/v1", "GROQ2": "https://api.groq.com/openai/v1",
+                 "OPENROUTER": "https://openrouter.ai/api/v1"}
+CLOUDFLARE_URL = "https://api.cloudflare.com/client/v4/accounts/{}/ai/v1"
+_CF_ID = re.compile(r"^[A-Za-z0-9]{8,64}$")
+
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 BASE_BLOCK = "genocide|massacre|terror|suicide|\\brape|torture|murder|\\bsex\\b"
 WRITING = ("- Clear, curious documentary narration; full flowing sentences with connecting words.\n"
@@ -46,12 +61,20 @@ WRITING = ("- Clear, curious documentary narration; full flowing sentences with 
            "- Write years and numbers as spoken words in `text`; `caps` may use digits.")
 
 
+def _value(key: str) -> str:
+    if key == "CLOUDFLARE_ACCOUNT_ID":                # not a .env key: it is the account part of PROVIDER_CLOUDFLARE_URL
+        m = re.search(r"/accounts/([^/]+)/ai", os.environ.get("PROVIDER_CLOUDFLARE_URL", ""))
+        return m.group(1) if m and m.group(1).lower() not in ("account", "your_account") and not is_placeholder(m.group(1)) else ""
+    v = os.environ.get(key, "")
+    return "" if is_placeholder(v) else v           # the text of .env.example is "not set", not a value
+
+
 def read() -> dict:
     out = []
     for key, label, kind, hint, group in FIELDS:
-        v = os.environ.get(key, "")
+        v = _value(key)
         out.append({"key": key, "label": label, "kind": kind, "hint": hint, "group": group,
-                    "value": "" if kind == "secret" else v, "set": bool(v)})
+                    "value": "" if kind == "secret" else v, "set": bool(v), "test": TESTS.get(key, "")})
     return {"fields": out, "niche": os.getenv("NICHE") or "history"}
 
 
@@ -67,6 +90,8 @@ def _check(key: str, kind: str, v: str) -> str | None:
         return "invalid choice"
     if key == "NICHE" and v not in niche.available():
         return "unknown niche"
+    if key == "CLOUDFLARE_ACCOUNT_ID" and not _CF_ID.match(v):
+        return "letters and digits only (copy the account id from the Cloudflare page)"
     return None
 
 
@@ -111,6 +136,13 @@ def update(values: dict) -> list[str]:
         clean[k] = v
     if errs:
         return errs
+    if "CLOUDFLARE_ACCOUNT_ID" in clean:
+        acc = clean.pop("CLOUDFLARE_ACCOUNT_ID")
+        if acc:
+            clean["PROVIDER_CLOUDFLARE_URL"] = CLOUDFLARE_URL.format(acc)
+    for P, url in PROVIDER_URLS.items():              # a key without its URL is useless: add the standard URL when it is missing
+        if clean.get(f"PROVIDER_{P}_KEY") and is_placeholder(os.environ.get(f"PROVIDER_{P}_URL")):
+            clean.setdefault(f"PROVIDER_{P}_URL", url)
     write_env(clean)
     for k, v in clean.items():
         if v:
@@ -171,3 +203,32 @@ def save_niche(name: str, data) -> list[str]:
     (niche.DIR / f"{name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     niche.load.cache_clear()
     return []
+
+
+def test_key(target: str) -> tuple[bool, str]:
+    """The Test button of a key: one tiny request with the SAVED key. target = gemini | groq | groq2 | openrouter | cloudflare | tavily."""
+    target = (target or "").strip().lower()
+    if target == "tavily":
+        key = os.environ.get("TAVILY_API_KEY", "")
+        if is_placeholder(key):
+            return False, "not set"
+        import httpx
+        try:
+            r = httpx.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {key}"}, json={"query": "test", "max_results": 1}, timeout=20)
+        except Exception as e:
+            return False, f"{type(e).__name__}: {str(e)[:120]}"
+        return r.status_code == 200, "works" if r.status_code == 200 else f"HTTP {r.status_code}: {r.text[:120]}"
+    from . import llm
+    if target == "gemini":
+        llm._client = None                                      # a new key must be picked up
+    specs: list[str] = []
+    for t in llm.ALL_TASKS:
+        try:
+            specs += [x for x in llm._models_for(t) if x not in specs]
+        except RuntimeError:
+            pass
+    spec = next((x for x in specs if llm._split(x)[0] == target), None)
+    if not spec:
+        return False, f"no {target} model is in your model lists (Advanced > Models for ...): add one, for example {target}:model-name"
+    ok, msg = llm.ping(spec)
+    return ok, f"{spec}: {msg}"

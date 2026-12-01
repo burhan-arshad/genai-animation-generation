@@ -65,9 +65,12 @@ def run_pipeline(project: Path, out_name: str = "out", only: list[str] | None = 
                 continue
         if label == "voice":
             from . import gemini_voice, lang
-            if lang.code() != "en":                       # Kokoro cannot speak Urdu: never fall back to it for an Urdu or Hindi channel
+            marker = project / "data" / "voice_fallback.txt"
+            marker.unlink(missing_ok=True)                 # written again below only if the Gemini voice fails for this video
+            code = lang.code() if lang.code() != "en" else lang.script_code(project)
+            if code != "en":                              # Kokoro cannot speak Urdu or Hindi: never fall back to it, for the channel setting or for a translated script
                 if not gemini_voice.wanted():
-                    raise RuntimeError(f"{lang.info()['label']} videos need the Gemini voice: set the voice engine to Gemini (Brand tab) and GEMINI_API_KEY in .env")
+                    raise RuntimeError(f"{lang.info(code)['label']} videos need the Gemini voice: set the voice engine to Gemini (Brand tab) and GEMINI_API_KEY in .env")
                 timings[label] = gemini_voice.synthesize(project)
                 from .brand import apply_voice_fx
                 apply_voice_fx(project)
@@ -80,6 +83,8 @@ def run_pipeline(project: Path, out_name: str = "out", only: list[str] | None = 
                     continue
                 except (Exception, SystemExit) as e:
                     print(f"[voice] the Gemini voice failed ({type(e).__name__}: {str(e)[:220]}): using the local Kokoro voice for this video", flush=True)
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_text(f"{type(e).__name__}: {str(e)[:300]}", encoding="utf-8")      # the assistant holds a video like this (no emotions)
         timings[label] = run_stage(label, cmd, project, must)
         if label == "voice":
             from .brand import apply_voice_fx

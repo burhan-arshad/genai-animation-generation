@@ -124,8 +124,16 @@ def put_settings(b: Values):
     return {"saved": True}
 
 
+class KeyTest(BaseModel):
+    provider: str = ""
+
+
 @app.post("/api/settings/test")
-def test_ai():
+def test_ai(b: KeyTest | None = None):
+    if b and b.provider.strip():                      # the Test button next to one key
+        from . import settings as S
+        ok, msg = S.test_key(b.provider)
+        return {"ok": ok, "msg": msg}
     from . import llm
     llm._client = None
     try:

@@ -18,6 +18,7 @@ from .topicgate import evidence_ok
 # Baseline that no niche file can weaken
 GLOBAL_BLOCK = re.compile(r"genocide|massacre|holocaust|terror|suicide|\brape|torture|child abuse|sexual", re.I)
 STOP = set("the a an of in on at to for and or with from by is was were that this its their how why what when who".split())
+VISUAL: dict[str, int] = {}          # topic -> how many research paragraphs mention a picture or an object (the picks are ranked by it)
 
 
 class Idea(BaseModel):
@@ -63,6 +64,12 @@ def reject_reason(i: Idea, cfg: dict, block: re.Pattern, used_tok: list[set[str]
     rx = cfg.get("evidence_regex")
     if rx and sum(1 for e in items if re.search(rx, e["text"], re.I)) < int(cfg.get("evidence_matches", 2)):
         return "no theories or solution in the research"
+    vr = cfg.get("visual_regex")
+    if vr:                                              # a video needs something to SHOW: a photograph, an object, a creature (not only a speech or an argument)
+        hits = sum(1 for e in items if re.search(vr, e["text"], re.I))
+        if hits < int(cfg.get("visual_matches", 2)):
+            return "no famous picture or object in the research"
+        VISUAL[i.topic] = hits
     eb = cfg.get("evidence_block")
     if eb and sum(1 for e in items if re.search(eb, e["text"], re.I)) >= int(cfg.get("evidence_block_max", 2)):
         return "dark details in the research"
@@ -182,9 +189,10 @@ def suggest(n: int = 3, key: str | None = None) -> list[Idea]:
         if not why:
             ok.append(i)
             used_tok.append(_tokens(i.topic))
-        if len(ok) >= n:
+        if len(ok) >= n + 2:                           # two spare: the best of them for a picture wins
             break
-    return ok
+    ok.sort(key=lambda i: -VISUAL.get(i.topic, 0))     # stable: equal pictures keep the order of the topic agent
+    return ok[:n]
 
 
 def enqueue(n: int = 3, key: str | None = None) -> list[int]:

@@ -57,6 +57,11 @@ TURNS = re.compile(r"^\s*(but|then|until|except|yet|suddenly|meanwhile|so|and th
 NUMBER_WORDS = set("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion".split())
 
 
+# An opening that only describes a place, a road or a distance: nothing is wrong, nothing is missing, so nobody stays ("The causeway links Oak Island to the mainland.")
+LOCATION_WORDS = re.compile(r"\b(links?|linked|connects?|connected|located|situated|borders?|stretches|overlooks|named after|lies (in|on|at|off|near))\b", re.I)
+ADDRESS = re.compile(r"\b(?:[A-Z][a-z]+|\d+) (?:Street|Road|Avenue|Lane|Drive)\b")      # "Chase Street": an address is a place name, not a moment
+
+
 def job_id_of(project: Path) -> int | None:
     m = re.match(r"(\d+)-", Path(project).name)
     return int(m.group(1)) if m else None
@@ -92,6 +97,7 @@ def formula_text(hook: str, end: str) -> str:
 RULES = """HOOK AND RETENTION RULES (strict, they decide whether people watch to the end):
 - Line 1 is the cold open: 12 words or fewer, a concrete person, thing, number or place, and it must make the viewer ask a question that is NOT answered until the last third.
   Never open with 'Did you know', 'Welcome', 'Today', 'Have you ever', 'Imagine', 'In this video', 'You won't believe' or any greeting.
+- Within the first two seconds something must be WRONG, MISSING, IMPOSSIBLE or about to happen. Never open by describing a place, a road, a distance or an address ('The causeway links X to the mainland', 'Five villages named after Y', 'a house on Chase Street').
 - Line 2 raises the stakes or deepens the question (a stranger fact, a deadline, a contradiction). Do NOT explain it yet.
 - Then go back and tell the story in order. Every 2-3 lines there is a TURN: a line that starts with But, Then, Until, Except, Yet, Suddenly or So and changes what we thought.
 - The most surprising fact of the whole story is kept for the final third. Never give away the answer to the hook before it.
@@ -111,6 +117,8 @@ def check(lines: list[str]) -> list[str]:
     first = lines[0].strip()
     if GENERIC.search(first):
         problems.append("Line 0 is a generic opener. Start with a concrete person, thing, number or place: the most dramatic moment of the story.")
+    if LOCATION_WORDS.search(first):
+        problems.append("Line 0 describes a place or a distance (links, connects, located, named after ...). Open on the strangest thing that HAPPENED there: something missing, impossible or about to go wrong.")
     if len(first.split()) > 14:
         problems.append(f"Line 0 has {len(first.split())} words: the cold open must be 12 words or fewer.")
     toks = first.replace(",", " ").split()
@@ -143,6 +151,8 @@ def hook_ok(line0: str, line1: str = "") -> str:
         return "line 0 must have 3-12 words"
     if GENERIC.search(line0):
         return "generic opener"
+    if LOCATION_WORDS.search(line0):
+        return "describes a place, not a moment"
     both = (line0 + " " + line1).lower()
     if re.search(r"\b(because|the reason|turns out)\b", both) and not re.search(r"\?|\b(why|how)\b", both):
         return "gives the answer away"
@@ -166,6 +176,12 @@ def score_hook(line0: str, line1: str = "") -> int:
         s += 1
     if YEAR_FIRST.search(line0):
         s -= 3
+    if LOCATION_WORDS.search(line0):
+        s -= 3
+    if ADDRESS.search(line0):
+        s -= 2                                                          # (its capital letters already earned +1)
+    if not (CONTRAST.search(line0 + " " + line1) or "?" in line0 + line1 or re.search(r"\d", line0 + line1) or any(t.lower().strip(".,!?") in NUMBER_WORDS for t in (line0 + " " + line1).split())):
+        s -= 1                                                          # no contradiction, no question, no number in the two lines: no tension
     if CONTRAST.search(line1) or "?" in line1:
         s += 1
     return s

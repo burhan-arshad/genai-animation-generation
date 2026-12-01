@@ -170,6 +170,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mut)}
 
 <!-- SETTINGS -->
 <main id="p-settings" class="hide one">
+  <section class="card"><h2>API keys</h2><div class="hint">Every key the program uses, in one place. A saved key shows "saved ✓" and is never shown again; type a new one to replace it. Press Save settings, then Test. Free keys are enough, and a key you leave empty is simply not used.</div><div id="s-keys"></div></section>
   <section class="card"><h2>AI</h2><div id="s-ai"></div>
     <div class="row"><button id="testkey">Test AI key</button><span id="keymsg" class="mut"></span></div></section>
   <section class="card"><h2>Folders</h2><div id="s-paths"></div></section>
@@ -414,12 +415,13 @@ function field(f){
   if(f.kind.startsWith('select:'))i=`<select data-key="${f.key}"><option value="">(default)</option>${f.kind.slice(7).split(',').map(x=>`<option ${x===f.value?'selected':''}>${x}</option>`).join('')}</select>`;
   else if(f.kind==='secret')i=`<input type="password" data-key="${f.key}" autocomplete="new-password" placeholder="${f.set?'saved ✓  (type to replace)':'not set'}">`;
   else i=`<input data-key="${f.key}" value="${esc(f.value)}"${f.kind==='number'?' inputmode="numeric"':''}>`;
-  return `<div class="field"><label>${esc(f.label)}</label>${i}<span class="hint">${esc(f.hint)}</span></div>`;
+  const t=f.test?`<div class="row" style="margin-top:4px"><button type="button" data-test="${f.test}">Test</button><span class="mut" data-testmsg></span></div>`:'';
+  return `<div class="field"><label>${esc(f.label)}</label>${i}<span class="hint">${esc(f.hint)}</span>${t}</div>`;
 }
 async function loadSettings(){
   const s=await api('/api/settings'),g={};
   s.fields.forEach(f=>(g[f.group]=g[f.group]||[]).push(f));
-  for(const k of ['ai','paths','email','adv','youtube'])$('#s-'+k).innerHTML=(g[k]||[]).map(field).join('');
+  for(const k of ['keys','ai','paths','email','adv','youtube'])$('#s-'+k).innerHTML=(g[k]||[]).map(field).join('');
 }
 document.addEventListener('click',async e=>{
   if(!e.target.hasAttribute('data-save'))return;
@@ -427,6 +429,14 @@ document.addEventListener('click',async e=>{
   const msg=e.target.parentElement.querySelector('.save-msg');
   try{await api('/api/settings',{values},'PUT');say(msg,'Saved ✓');await loadSettings();loadHealth()}
   catch(x){say(msg,'Error: '+x.message,1)}
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-test]');if(!b)return;
+  const row=b.closest('.field'),msg=row.querySelector('[data-testmsg]'),inp=row.querySelector('[data-key]');
+  if(inp&&inp.value.trim()){say(msg,'Press Save settings first, then Test.',1);return}
+  say(msg,'Testing...');b.disabled=true;
+  try{const r=await api('/api/settings/test',{provider:b.dataset.test});say(msg,(r.ok?'Works ✓ ':'Failed: ')+r.msg,!r.ok)}catch(x){say(msg,x.message,1)}
+  b.disabled=false;
 });
 $('#testkey').onclick=async()=>{say('#keymsg','Testing...');try{const r=await api('/api/settings/test',{});say('#keymsg',(r.ok?'Works ✓ ':'Failed: ')+r.msg,!r.ok)}catch(e){say('#keymsg',e.message,1)}};
 async function loadHealth(){
@@ -535,7 +545,7 @@ const pc=v=>v==null?'-':(+v).toFixed(0)+'%';
 async function loadAnalytics(){
   let a;try{a=await api('/api/analytics')}catch(e){$('#an-status').innerHTML=`<span class="err">${esc(e.message)}</span>`;return}
   const i=a.insights;
-  $('#an-status').innerHTML=`<div>Videos with stats: <b>${i.videos}</b> · compared: <b>${i.scored}</b> · learning: <span class="b ${i.ready?'ok':'warn'}">${!i.learning?'off':i.ready?'on':'waiting for '+Math.max(0,i.needed-i.scored)+' more video(s)'}</span></div><div class="hint">Score = viewers' retention 50%, views 30%, likes/comments/shares 20%, each as a rank among your own videos. A video counts after 2 days public. With few videos the findings are only hints.</div>`;
+  $('#an-status').innerHTML=`<div>Videos with stats: <b>${i.videos}</b> · compared: <b>${i.scored}</b> · learning: <span class="b ${i.ready?'ok':'warn'}">${!i.learning?'off':i.ready?'on':'waiting for '+Math.max(0,i.needed-i.scored)+' more video(s)'}</span></div><div class="hint">Score = viewers' retention 50%, views 30%, likes/comments/shares 20%, each as a rank among your own videos. A video counts after 2 days public. With few videos the findings are only hints.</div>${i.unfeatured?`<div class="hint">${i.unfeatured} compared video(s) have no saved features (their project folder was cleaned before the snapshot existed), so they are left out of the hook and animation comparisons.</div>`:''}`;
   const H=a.hints;
   $('#an-hints').innerHTML=['topic','hook','storyboard'].map(k=>`<h3>${k==='storyboard'?'film style':k}</h3>`+(H[k]?`<pre>${esc(H[k])}</pre>`:'<span class="mut">nothing yet</span>')).join('');
   $('#an-find').innerHTML=i.findings.length?i.findings.map(f=>`<div class="item"><span class="grow"><b>${esc(f.label)}</b>: "${esc(f.best)}" did better than "${esc(f.worst)}" <span class="mut">(score ${f.best_perf} vs ${f.worst_perf}, ${f.best_n} vs ${f.worst_n} videos)</span></span><span class="b ${f.confidence==='medium'?'ok':'warn'}">${f.confidence}</span></div>`).join(''):'<span class="mut">No clear difference yet.</span>';

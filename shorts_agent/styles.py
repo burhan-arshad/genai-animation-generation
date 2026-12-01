@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, replace
 
 from . import niche
@@ -108,11 +109,22 @@ def set_active(key: str) -> None:
     _active = key
 
 
+def short_range() -> tuple[int, int] | None:
+    """(min, max) words of a short video while the length test makes the current video a short one (env SCRIPT_SHORT=1), else None."""
+    if os.getenv("SCRIPT_SHORT") != "1":
+        return None
+    m = re.fullmatch(r"\s*(\d{2,3})\s*[-–]\s*(\d{2,3})\s*", os.getenv("SHORT_WORDS") or "66-80")
+    return (int(m.group(1)), int(m.group(2))) if m and int(m.group(1)) < int(m.group(2)) else (66, 80)
+
+
 def active() -> Style:
     key = _active or default_key()
     if key not in STYLES:
         raise ValueError(f"unknown style or niche {key!r}; choose from {list(STYLES)}")
     st = STYLES[key]
+    sr = short_range()
+    if sr:
+        st = replace(st, min_words=sr[0], max_words=sr[1])
     if st.use_brand:
         from .brand import load
         b = load()

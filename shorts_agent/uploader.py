@@ -192,6 +192,11 @@ def upload_ready(limit: int = 1, job_id: int | None = None, mode: str | None = N
         stamp = pub or (dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z") if real == "public" else None)
         note = f"privacy=scheduled {pub}" if mode == "schedule" else f"privacy={real}"
         store.set_job(r["id"], status="uploaded", youtube_id=resp["id"], note=note, publish_at=stamp, error=None)
+        try:                                                  # how this video looked, saved now: a cleanup deletes the project folder later
+            from . import analytics
+            analytics.snapshot(store.get_job(r["id"]))
+        except Exception as e:
+            print(f"  (could not save the video's features: {type(e).__name__})")
         if r["series_id"]:
             try:
                 from . import series

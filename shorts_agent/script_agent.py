@@ -52,7 +52,7 @@ class HookList(BaseModel):
 
 HOOK_SYSTEM = """You write the first two spoken lines of a 45-second YouTube Short about a real case. The viewer decides in two seconds whether to keep watching.
 Write 6 different hooks. For each:
-- line0: 3-10 words. Start INSIDE the strangest concrete moment, with something the viewer can picture (an object, a place, a number, a person) and a contradiction or something impossible. Never start with a year or a date ('In 1872, ...'), never with a greeting, never with 'Did you know', never with an explanation.
+- line0: 3-10 words. Start INSIDE the strangest concrete moment, with something the viewer can picture (an object, a place, a number, a person) and a contradiction or something impossible. Never start with a year or a date ('In 1872, ...'), never with a description of a place, a road, a distance or an address ('The causeway links Oak Island to the mainland.', 'Five villages named after Raynham.'): something must be wrong, missing or impossible. Never with a greeting, never with 'Did you know', never with an explanation.
 - line1: 5-12 words. Raise the stakes or deepen the question. Do NOT give the answer.
 - Use ONLY facts stated in the evidence. `evidence` = the ids that state them. `numbers` = every number or year you use, as digits ('1872'). Inside line0 and line1 write numbers as spoken words.
 - `formula`: a two-word name for the pattern.

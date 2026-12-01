@@ -21,3 +21,34 @@ export function Wd(word, line, which = 's') {
   return hit[which];
 }
 export const lineWords = (i) => T.words.filter((w) => w.line === i);
+
+// ---- speech: the mouth, the nods and the gestures follow the real words (words.json), not a metronome ----
+const syllables = (w) => Math.max(1, (String(w).toLowerCase().replace(/[^a-z]/g, '').replace(/e$/, '').match(/[aeiouy]+/g) || []).length);
+const weightOf = (w) => { const n = String(w).replace(/[^A-Za-z]/g, '').length; return (n <= 3 ? 0.25 : 0.55 + Math.min(1, (n - 3) / 6)) + (/[.?!]$/.test(w) ? 0.35 : 0); };
+/**
+ * What the narrator is doing with his voice at film time t, or null when there is no word timing.
+ *   open   0..1  how far the mouth is open: it opens once per syllable inside a word and closes in the gaps between words
+ *   accent 0..~1.8 a short impulse on the first moments of a stressed word (head nod, eyebrows)
+ *   energy 0..1  a slow build-up of recent stress: the arms gesture while it is high and settle when it fades
+ *   mix    0..1  which hand leads the gestures: 1 right, 0 left, it drifts slowly from one to the other (no sudden swap)
+ */
+export function speech(t) {
+  const W = T.words; if (!W || !W.length) return null;
+  let lo = 0, hi = W.length - 1, i = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (W[m].s <= t) { i = m; lo = m + 1; } else hi = m - 1; }
+  let open = 0, accent = 0, energy = 0;
+  for (let k = i; k >= 0 && k > i - 7; k--) {
+    const w = W[k], age = t - w.s; if (age > 1.8) break;
+    const wt = weightOf(w.w);
+    energy += wt * Math.exp(-age * 2.4);
+    if (age < 0.5) accent += wt * (age < 0.05 ? age / 0.05 : Math.exp(-(age - 0.05) * 7));
+  }
+  if (i >= 0) {
+    const w = W[i], end = w.e + 0.05;
+    if (t <= end) {
+      const d = Math.max(0.1, w.e - w.s), p = (t - w.s) / d, n = syllables(w.w);
+      open = (0.3 + 0.7 * Math.abs(Math.sin(Math.PI * n * p))) * Math.min(1, (t - w.s) / 0.04) * Math.min(1, (end - t) / 0.06);
+    }
+  }
+  return { open: Math.max(0, Math.min(1, open)), accent: Math.min(1.8, accent), energy: Math.min(1, energy * 0.5), mix: i >= 0 ? 0.5 + 0.5 * Math.cos(Math.PI * i / 5) : 1 };
+}

@@ -59,6 +59,11 @@ def apply(mode: str, days: int | None = None) -> dict:
     if mode not in DEFAULT_DAYS:
         raise ValueError("unknown cleanup mode")
     items = _plan(mode, DEFAULT_DAYS[mode] if days is None else days)
+    try:                                                      # save how each video looked before its folder goes: the stats need it
+        from . import analytics
+        analytics.snapshot_missing()
+    except Exception as e:
+        print(f"  (features snapshot skipped: {type(e).__name__})")
     freed = sum(_size(p) for p, _ in items if p)
     for p, _ in items:
         if p and p.exists():
