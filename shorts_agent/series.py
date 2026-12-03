@@ -26,6 +26,7 @@ from .linecheck import ungrounded_names
 from .llm import BudgetExceeded, generate_structured
 from .retrieval import collect_evidence, wikipedia_facts
 from .schemas import Line, ScriptDraft, speak_numbers, to_script_json
+from .speech_text import speakable
 from .topicgate import evidence_ok
 
 
@@ -360,7 +361,7 @@ def write_chapter(b: dict, n: int, ci: int, k: int, card: dict, ev: dict, prev: 
         out = generate_structured(prompt, ChapterText, system=EP_SYSTEM, temperature=0.7, task="script")
         kept, problems, here = [], [], set()
         for cl in out.lines:
-            text = speak_numbers(cl.text).strip()
+            text = speakable(speak_numbers(cl.text))                       # no hyphen, dash or symbol that a voice would read out
             ids = [e for e in dict.fromkeys(cl.evidence) if e in ev]
             if not text or len(text.split()) > 22 or _norm(text) in used or _norm(text) in here:
                 continue
@@ -399,7 +400,7 @@ def ensure_hook(lines: list[dict], b: dict, ep: dict, ev: dict) -> None:
     h = pick_hook(b["topic"], [ev[i] for i in ep["evidence"] if i in ev][:10])
     if h:
         for l, t in zip(lines[:2], (h.line0, h.line1)):
-            l["text"], l["evidence"], l["numbers"] = t, list(h.evidence), list(h.numbers)
+            l["text"], l["evidence"], l["numbers"] = speakable(t), list(h.evidence), list(h.numbers)
 
 
 def prepare(project: Path) -> None:
@@ -428,14 +429,25 @@ def write_episode(job: dict, project: Path) -> None:
                        + [m["look"]["id"].replace("_", " ") + " " + m["role"] for m in b["cast"]])).lower()
     recap = " ".join(f"Episode {i + 1}: {b['episodes'][i]['summary']}" for i in range(n - 1))[:600]
     nxt = f"episode {n + 1}, '{b['episodes'][n]['title']}'" if n < eps_n else ""
-    lines, prev, used = [], [], set()
+    lines, prev, used, skipped = [], [], set(), []
     for ci, card in enumerate(cards):
-        got = write_chapter(b, n, ci, k, card, ev, prev, recap, nxt, words // k, blob, used)
+        try:
+            got = write_chapter(b, n, ci, k, card, ev, prev, recap, nxt, words // k, blob, used)
+        except BudgetExceeded:
+            raise
+        except RuntimeError as e:
+            if ci in (0, k - 1):                                        # the cold open and the cliffhanger cannot be left out
+                raise
+            skipped.append(ci)
+            print(f"[series] episode {n}, chapter {ci + 1}/{k} left out: {str(e)[:120]}")
+            continue
         for g in got:
             g["ch"], g["pool"] = ci, list(card["evidence"])
         lines += got
         prev = [g["text"] for g in got][-3:]
         print(f"[series] episode {n}, chapter {ci + 1}/{k}: {len(got)} lines from {len(card['evidence'])} paragraphs")
+    if len(skipped) > 2 or k - len(skipped) < 3:
+        raise RuntimeError(f"episode {n}: {len(skipped)} of {k} chapters could not be written from their evidence")
     ensure_hook(lines, b, ep, ev)
     used_ids = sorted({e for l in lines for e in l["evidence"]}, key=lambda x: int(x[1:]))
     sources, seen = [], set()
@@ -449,6 +461,8 @@ def write_episode(job: dict, project: Path) -> None:
     draft = ScriptDraft(title=f"{b['title']}: Episode {n}", sources=sources or ["Wikipedia"], lines=[Line(text=l["text"], caps="") for l in lines])
     sj = to_script_json(draft, st, "mystery" if "mystery" in st.music_options else st.music)
     sj["lines"] = [{"text": l["text"], "ch": l["ch"]} for l in lines]
+    done = sorted({l["ch"] for l in lines})
+    sj["chapters"] = [{"ch": c, "title": cards[c]["title"]} for c in done]                 # the names of the chapters: on screen and in the YouTube description
     nxt_title = b["episodes"][n]["title"] if n < eps_n else ""
     sj["series"] = {"id": job["series_id"], "title": b["title"], "logline": b["logline"], "ep": n, "eps": eps_n, "ep_title": ep["title"],
                     "recap": recap[:300], "next_title": nxt_title}
@@ -506,7 +520,7 @@ Split the chapter into 2-4 SCENES that follow each other (each scene covers 4-10
 first and last (the first and the last line NUMBER of the scene, as printed, absolute), set (one id from the list), time (@TIMES@), cast (1-3 ids from the list who are in the scene), object (the ONE object this scene is about, from the objects list: a different one per scene when the lines change topic),
 mood (@MOODS@: the people's feeling at the start), reveals (0-3): moments when an object appears on a spoken word: line, word (really spoken in that line), object (from the list), move (rise, drop, slide_l, slide_r, grow, shake),
 beats (0-3): mood changes of the people on a spoken word: line, word, mood, callouts (0-3): a year, a number, a name or a sign shown on screen on a spoken word: line, word, text (max 24 characters, digits allowed, for example '1872' or '10 DAYS'),
-effect (none, shake, flash, dutch: a tilted camera for the moment something does not add up) and fx (none, dust, rain, snow, embers, fireflies).
+effect (none, shake, flash, dutch: a tilted camera for the moment something does not add up) and fx (none, dust, rain, snow, embers, fireflies, fog: mist at ground level, for a cold, uneasy or ghostly scene).
 Show only what the lines say. Night, dusk, storm and sepia suit mystery moods; use day for facts and records."""
 
 
@@ -584,6 +598,31 @@ def chapter_scenes(b: dict, rng: list[int], texts: list[str], ci: int, k: int) -
     return clean_scenes(raw, b, lo, hi, ci, k)
 
 
+# What a line says decides how the people act: a dancing crowd dances, somebody who flees runs, the dead are mourned (first match wins for each of mood and legs)
+CUES = [
+    (re.compile(r"\b(danc\w*|waltz\w*|jig|whirl\w*|twirl\w*|spun|spinning)\b", re.I), {"legs": "dance", "mood": "dizzy"}),
+    (re.compile(r"\b(ran|run|runs|running|fled|flee|fleeing|rushed|raced|escaped|chased)\b", re.I), {"legs": "run", "mood": "shock"}),
+    (re.compile(r"\b(march\w*|walk\w*|procession|travel\w*|journey\w*|arrived|wandered|followed)\b", re.I), {"legs": "walk"}),
+    (re.compile(r"\b(died|dead|death|dying|killed|murder\w*|drown\w*|starv\w*|buried|grave|victims?)\b", re.I), {"mood": "sad"}),
+    (re.compile(r"\b(collaps\w*|exhaust\w*|tired|weak|fever|sick|ill)\b", re.I), {"mood": "tired"}),
+    (re.compile(r"\b(vanish\w*|disappear\w*|missing|abandon\w*|empty|unexplained|strange|mysterious)\b", re.I), {"mood": "worried"}),
+    (re.compile(r"\b(scream\w*|panic\w*|terrif\w*|horror|suddenly)\b", re.I), {"mood": "shock"}),
+    (re.compile(r"\b(theor\w*|believed|suspect\w*|wondered|perhaps|poison\w*|ergot|cause[sd]?)\b", re.I), {"mood": "think"}),
+    (re.compile(r"\b(angry|furious|accus\w*|ordered|refus\w*|demanded)\b", re.I), {"mood": "angry"}),
+    (re.compile(r"\b(celebrat\w*|festival|feast|wedding|laughed|cheered)\b", re.I), {"mood": "happy"}),
+]
+
+
+def acting_cues(text: str) -> dict:
+    """{'legs': 'dance'|'run'|'walk', 'mood': ...}: only what the words of the line ask for."""
+    out: dict = {}
+    for rx, cue in CUES:
+        if rx.search(text or ""):
+            for k, v in cue.items():
+                out.setdefault(k, v)
+    return out
+
+
 GEST = ["present", "point", "chin", "hip", "shrug", "hold"]
 CAMS = ["push_in", "pan_right", "pull_out", "pan_left", "drift", "crane_down"]
 PAIRS = [(28, 66), (64, 30), (38, 72), (22, 58), (70, 36)]
@@ -591,7 +630,7 @@ SOLO_X = [40, 56, 34, 62, 48]
 TRANS = ["whip", "wipe", "fade", "dissolve"]
 
 
-def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, seq: int) -> list[dict]:
+def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, seq: int, texts: list[str] | None = None) -> list[dict]:
     """One shot per spoken line. Three kinds of shot (two people, one person, the object alone), people who walk and look at the object,
     a different camera and framing every time, reveals on their words."""
     chars = card["cast"][:3]
@@ -604,6 +643,7 @@ def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, se
     out, fx_done = [], False
     for j, i in enumerate(rng):
         n = seq + j
+        cue = acting_cues(texts[i]) if texts else {}
         object_shot = j % 5 == 4 and j < len(rng) - 1
         solo = (not object_shot) and (len(chars) == 1 or n % 3 == 1)
         ox = [60, 36, 70, 44][n % 4]
@@ -618,15 +658,22 @@ def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, se
                     if i in rev:
                         bl.append(F._beat(rev[i]["word"], "shock", "both_up", "jump"))
                 x0 = xs[k]
-                walk = n % 4 == 3 and k == 0
-                x1 = (min(88, x0 + 14) if x0 < 50 else max(12, x0 - 14)) if walk else x0
-                acts.append(F._actor(who, x0, x1, d=1, face="r" if x0 < ox else "l", mood="think" if n % 5 == 2 else card["mood"],
-                                     arms=GEST[(i + k) % 6], legs="walk" if x1 != x0 else "stand", beats=bl))
+                lc = cue.get("legs", "")
+                run = lc == "run" and k == 0
+                walk = lc == "walk" or (not lc and n % 4 == 3 and k == 0)
+                step = 30 if run else 14
+                x1 = (min(88, x0 + step) if x0 < 50 else max(12, x0 - step)) if (walk or run) else x0
+                acts.append(F._actor(who, x0, x1, d=1, face=("r" if x1 > x0 else "l") if x1 != x0 else ("r" if x0 < ox else "l"),
+                                     mood=cue.get("mood") or ("think" if n % 5 == 2 else card["mood"]),
+                                     arms="down" if lc in ("dance", "walk", "run") else GEST[(i + k) % 6],      # arms that are free swing with the legs
+                                     legs="dance" if lc == "dance" else "run" if run else "walk" if x1 != x0 else "stand", beats=bl))
         props = [F._prop(card["object"], 50 if object_shot else ox, 1, 2.0 if object_shot else 1.4, "", "grow" if object_shot else ("drop" if j == 0 else "pop"))]
         if i in rev:
             r = rev[i]
             props.append(F._prop(r["object"], 22 if ox > 50 else 80, 2, 1.1, r["word"], r["move"]))
         cl = [{"text": c["text"], "word": c["word"], "style": "pop" if c["text"].replace(",", "").isdigit() else "label"} for c in calls.get(i, [])]
+        if j == 0 and card.get("chapter_title") and texts and texts[i].split():          # the name of the chapter, on its first word
+            cl.insert(0, {"text": card["chapter_title"].upper()[:24], "word": re.sub(r"[^\w']", "", texts[i].split()[0]) or texts[i].split()[0], "style": "label"})
         eff = card["effect"] if (i in rev and not fx_done) else "none"
         fx_done = fx_done or i in rev
         frame = "close" if object_shot else (["medium", "close", "full"][n % 3] if solo else ["wide", "medium", "full"][n % 3])
@@ -664,7 +711,7 @@ def compile_draft(b: dict, script: dict, chapters: list, intro: int, outro: int,
                 continue
             sid = set_for(card)
             tr = "fade" if not shots else (TRANS[scenes % 4] if sid != prev else "dissolve")
-            shots += scene_shots(card, rng, ci, sid, tr, seq)
+            shots += scene_shots(card, rng, ci, sid, tr, seq, [l["text"] for l in script["lines"]])
             seq += len(rng)
             scenes += 1
             prev = sid
@@ -687,12 +734,15 @@ def build_story(project: Path, job: dict) -> None:
         appear = "first_last"
     intro, outro = F.host_lines(2, 1, appear, n)
     groups = chapters_of(script)
+    titles = {int(c["ch"]): str(c["title"]) for c in script.get("chapters", []) if not str(c["title"]).lower().startswith("part ")}
     chapters = []
     for ci, idxs in groups:
         rng = [i for i in idxs if intro <= i < n - outro]
         if not rng:
             continue
         cards = chapter_scenes(b, rng, texts, ci, len(groups))
+        if ci > 0 and cards and titles.get(ci):
+            cards[0]["chapter_title"] = titles[ci]
         chapters.append((ci, idxs, cards))
         print(f"[series] chapter {ci + 1}/{len(groups)}: {len(cards)} scene(s): " + ", ".join(f"{c['set_id']}/{c['object']}" for c in cards))
     stamp = "CONTINUED" if int(job["ep_no"]) < len(b["episodes"]) else "THE END"

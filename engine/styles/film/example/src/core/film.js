@@ -122,7 +122,16 @@ export function createFilm({ story, hero, makeCanvas }) {
     g.translate(0, f.dy - (f.moving ? Math.abs(Math.sin(t * 9)) * 9 : 0)); g.scale(sc * U * f.pop * (f.face === 'l' ? -1 : 1), sc * U * f.pop);
     const keysL = armKeys(a, 'l', sh), keysR = armKeys(a, 'r', sh), ph = [...a.who].reduce((s, c) => s + c.charCodeAt(0), 0) * 0.37 % 6.28;
     let armL = poseAt(keysL, t, ph), armR = poseAt(keysR, t, ph + 1.3);
-    const sp = f.talking ? speech(t) : null;                              // the real words: mouth, nods, eyebrows and hands follow them
+    if (a.legs === 'dance' && !f.talking && !(a.arms && a.arms !== 'down')) {         // the arms swing against each other
+      const w = t * 7.5 + ph, sw = (q, r) => [lerp(35, 125, 0.5 + 0.5 * Math.sin(w + q)), lerp(10, 50, 0.5 + 0.5 * Math.sin(w + r))];
+      armR = sw(0, 1); armL = sw(Math.PI, Math.PI + 1);
+    }
+    if (f.moving && a.legs !== 'dance' && !f.talking && !(a.arms && a.arms !== 'down')) {   // somebody who walks swings the arms against the legs
+      const w = t * (a.legs === 'run' ? 13 : 9), q = a.legs === 'run' ? 1.6 : 1;
+      armR = [lerp(-6, 30 * q, 0.5 + 0.5 * Math.sin(w)), 8 + 10 * q * Math.max(0, Math.sin(w))]; armL = [lerp(-6, 30 * q, 0.5 - 0.5 * Math.sin(w)), 8 + 10 * q * Math.max(0, -Math.sin(w))];
+    }
+    const sp = f.talking ? speech(t) : null;
+    const rs = !f.talking && !f.moving ? speech(t - 0.1 - (ph % 0.35)) : null;          // the others react to the narrator a moment later, each at his own time: a nod, a raised brow                              // the real words: mouth, nods, eyebrows and hands follow them
     if (f.talking && !(a.arms && a.arms !== 'down')) {
       if (sp) {                                                          // the stressed words lift a hand, it settles back when the stress fades
         const k = eio(clamp(sp.energy * 1.25)), lift = (q) => [lerp(8, 78, q) + Math.sin(t * 2.6) * 4 * q, lerp(6, 64, q) + Math.sin(t * 3.4 + 1) * 5 * q];
@@ -132,8 +141,8 @@ export function createFilm({ story, hero, makeCanvas }) {
     if (f.moving) { const sw = Math.sin(t * 9) * 26; if (a.arms == null || (armL[0] < 20)) armL = [armL[0] + sw, armL[1]]; if (armR[0] < 20) armR = [armR[0] - sw, armR[1]]; }
     const held = a.held || {};
     const idle = ph, sway = Math.sin(t * 1.25 + idle) * 1.6, talkBob = f.talking ? (sp ? sp.accent * 2.4 : Math.abs(Math.sin(t * 8 + idle)) * 2.2) : 0;
-    const st = { mood: f.mood, armL, armR, legs: f.moving ? 'walk' : (a.legs || 'stand'), phase: t * 9, lean: f.lean + (f.moving ? 0 : Math.sin(t * 0.8 + idle) * 0.8), accent: sp ? sp.accent : 0,
-      headTilt: sway + (f.talking ? (sp ? Math.sin(t * 2.2) * 1.1 + sp.accent * 1.6 * Math.sin(t * 1.3 + idle) : Math.sin(t * 3.1) * 2) : 0), headDy: -talkBob, t, blink: ((t + (a.who.length * 0.37)) % 3.3) < 0.13 ? 1 : 0,
+    const st = { mood: f.mood, armL, armR, legs: a.legs === 'dance' ? 'dance' : f.moving ? (a.legs === 'run' ? 'run' : 'walk') : (a.legs || 'stand'), phase: t * (a.legs === 'dance' ? 7.5 : a.legs === 'run' && f.moving ? 13 : 9) + (a.legs === 'dance' ? ph : 0), lean: f.lean + (a.legs === 'dance' ? Math.sin(t * 3.75 + ph) * 6 : f.moving ? 0 : Math.sin(t * 0.8 + idle) * 0.8), accent: sp ? sp.accent : rs ? rs.accent * 0.6 : 0,
+      headTilt: sway + (rs ? Math.sin(t * 1.1 + ph) * rs.energy * 2.4 : 0) + (f.talking ? (sp ? Math.sin(t * 2.2) * 1.1 + sp.accent * 1.6 * Math.sin(t * 1.3 + idle) : Math.sin(t * 3.1) * 2) : 0), headDy: -(talkBob + (rs ? rs.accent * 1.6 : 0)), t, blink: ((t + (a.who.length * 0.37)) % 3.3) < 0.13 ? 1 : 0,
       talk: f.talking ? (sp ? sp.open : 0.35 + 0.65 * Math.abs(Math.sin(t * 16 + a.who.length))) : 0, look: gaze(a, t, idle),
       onHand: (side, hx, hy) => { const nm = held[side]; if (!nm) return; g.save(); g.translate(hx, hy); if (f.face === 'l') g.scale(-1, 1); g.scale((a.held_s || 0.55) / U * (f.face === 'l' ? 1 : 1), (a.held_s || 0.55) / U); drawProp(g, nm, { t, text: a.held_text }, custom); g.restore(); } };
     st.armL = typeof st.armL === 'object' ? st.armL : ARMS.down; st.armR = typeof st.armR === 'object' ? st.armR : ARMS.down;

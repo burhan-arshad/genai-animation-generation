@@ -1,7 +1,7 @@
 // Screen-space atmosphere. Every effect is a pure function of the time t (no state), so any frame can be drawn on its own.
 import { W, H, TAU, clamp, rnd, circ, alpha } from './util.js';
 
-export const FX = ['dust', 'rain', 'snow', 'embers', 'confetti', 'leaves', 'fireflies'];
+export const FX = ['dust', 'rain', 'snow', 'embers', 'confetti', 'leaves', 'fireflies', 'fog'];
 
 export function drawFx(g, kind, t, k = 1) {
   g.save();
@@ -12,6 +12,10 @@ export function drawFx(g, kind, t, k = 1) {
   if (kind === 'confetti') for (let i = 0; i < 70; i++) { const x = rnd(i) * W + Math.sin(t * 2 + i) * 30, y = (rnd(i + 6) * H + t * (260 + rnd(i) * 220)) % H; g.save(); g.translate(x, y); g.rotate(t * 3 + i); g.fillStyle = ['#F26B5B', '#F4C542', '#3FA7A0', '#8C6FC9', '#FFFFFF'][i % 5]; g.fillRect(-7, -4, 14, 8); g.restore(); }
   if (kind === 'leaves') for (let i = 0; i < 24; i++) { const x = (rnd(i) * W - t * (60 + rnd(i) * 60) + W * 3) % W, y = (rnd(i + 5) * H + t * (50 + rnd(i + 2) * 40)) % H; g.save(); g.translate(x, y); g.rotate(t * 2 + i); g.fillStyle = ['#D9503F', '#C98B2E', '#8C6B3A'][i % 3]; g.beginPath(); g.ellipse(0, 0, 12, 6, 0, 0, TAU); g.fill(); g.restore(); }
   if (kind === 'fireflies') for (let i = 0; i < 24; i++) { const x = rnd(i) * W + Math.sin(t * 0.7 + i) * 70, y = H * 0.35 + rnd(i + 4) * H * 0.55 + Math.cos(t * 0.6 + i * 2) * 50; const a = 0.4 + 0.6 * Math.abs(Math.sin(t * 1.6 + i)); circ(g, x, y, 9, `rgba(255,240,150,${0.18 * a})`); circ(g, x, y, 3.5, `rgba(255,250,200,${a})`); }
+  if (kind === 'fog') for (let i = 0; i < 9; i++) {                 // slow banks of mist at ground level, drifting at different speeds
+    const wr = W * 1.7, x = ((rnd(i) * wr + t * (7 + rnd(i + 3) * 15)) % wr) - W * 0.35, y = H * (0.5 + rnd(i + 1) * 0.4) + Math.sin(t * 0.3 + i) * 12, rx = 380 + rnd(i + 2) * 420, ry = 80 + rnd(i + 6) * 80;
+    g.save(); g.translate(x, y); g.scale(1, ry / rx); const gr = g.createRadialGradient(0, 0, 0, 0, 0, rx); gr.addColorStop(0, `rgba(226,231,246,${0.34 * k})`); gr.addColorStop(0.6, `rgba(226,231,246,${0.14 * k})`); gr.addColorStop(1, 'rgba(226,231,246,0)'); g.fillStyle = gr; g.fillRect(-rx, -rx, rx * 2, rx * 2); g.restore();
+  }
   g.restore();
 }
 
@@ -44,3 +48,4 @@ export function grade(g, time) {
   const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, c[0]); gr.addColorStop(1, c[1]);
   g.fillStyle = gr; g.fillRect(0, 0, W, H); g.restore();
 }
+

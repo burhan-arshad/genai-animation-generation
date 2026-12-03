@@ -181,7 +181,7 @@ export function armPoints(side, a, b, len = 24) {
   return [[sx, sy], e, h];
 }
 
-/** draw one person. st: { mood, armL, armR (pose name or [a,b]), legs: stand|walk|run|sit, phase, look:[dx,dy], blink, talk, lean, t, onHand(side,x,y,angle) } */
+/** draw one person. st: { mood, armL, armR (pose name or [a,b]), legs: stand|walk|run|sit|dance, phase, look:[dx,dy], blink, talk, lean, t, onHand(side,x,y,angle) } */
 export function drawPerson(g, look, st = {}) {
   const skin = look.skin || SKINS[0], body = look.body || '#3FA7A0', pants = look.pants || '#3A4F8F', shoes = look.shoes || '#6B4526', hairCol = look.hair || '#2B2118';
   const t = st.t || 0, dress = !!look.dress, legs = st.legs || 'stand', ph = st.phase || 0;
@@ -190,12 +190,13 @@ export function drawPerson(g, look, st = {}) {
   g.scale(1, 1 + 0.011 * Math.sin(t * 2.3));                       // breathing
   let down = 0;
   if (legs === 'sit') down = 24;
+  if (legs === 'dance') down = -Math.abs(Math.sin(ph * 0.5)) * 11;               // a dancer hops
   g.translate(0, down);
   // legs
-  const swing = legs === 'walk' ? 18 : legs === 'run' ? 32 : 0;
+  const swing = legs === 'walk' ? 18 : legs === 'run' ? 32 : legs === 'dance' ? 24 : 0;
   [-1, 1].forEach((s) => {
-    const a = Math.sin(ph) * swing * s, lift = legs === 'walk' || legs === 'run' ? Math.max(0, Math.sin(ph + (s > 0 ? Math.PI : 0))) * (legs === 'run' ? 8 : 4) : 0;
-    g.save(); g.translate(s * 10, -40); g.rotate(a * Math.PI / 180 * -1 * (s)); g.translate(0, -lift * 0);
+    const a = Math.sin(ph) * swing * s, lift = legs === 'walk' || legs === 'run' || legs === 'dance' ? Math.max(0, Math.sin(ph + (s > 0 ? Math.PI : 0))) * (legs === 'run' ? 8 : legs === 'dance' ? 16 : 4) : 0;
+    g.save(); g.translate(s * 10, -40); g.rotate(a * Math.PI / 180 * -1 * (s)); g.translate(0, legs === 'dance' ? -lift : 0);
     if (!dress) { rr(g, -6.5, 0, 13, legs === 'sit' ? 22 : 36, 5); g.fillStyle = pants; g.fill(); g.strokeStyle = shade(pants, 0.72); g.lineWidth = 1.6; g.stroke(); }
     const fy = legs === 'sit' ? 22 : 38; ell(g, s * 2, fy + 0.8, 12.5, 5.6, shade(shoes, 0.62)); ell(g, s * 2, fy, 11.5, 5, shoes); ell(g, s * 2 - 3, fy - 1.6, 4, 1.6, 'rgba(255,255,255,0.28)');
     g.restore();

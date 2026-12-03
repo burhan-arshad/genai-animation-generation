@@ -117,8 +117,69 @@ export function drawBlueprint(g, bp, o = {}) {
 export const PROP_SIZE = { house: [520, 500], shop: [560, 430], barn: [540, 380], tent: [440, 360], tree: [300, 520], pine: [300, 330], bush: [200, 110], fence: [500, 130], lamp: [80, 560], signpost: [230, 330], sign: [300, 260], poster: [230, 300], crate: [140, 140], barrel: [140, 180], table: [380, 230], desk: [400, 230], chair: [120, 300], bookshelf: [320, 520], book: [120, 50], openbook: [220, 140], scroll: [180, 120], letter: [160, 110], coin: [100, 100], coins: [100, 90], key: [60, 100], bell: [120, 120], bucket: [100, 90], shovel: [70, 420], hammer: [100, 190], chisel: [16, 150], ladder: [70, 360], lightbulb: [112, 160], globe: [140, 200], clock: [180, 200], telescope: [300, 200], podium: [210, 200], flag: [220, 420], ticket: [180, 90], stone_block: [330, 200], stone_giant: [520, 130], pit: [380, 60], mound: [340, 100], wagon: [340, 200], ship: [520, 480], train: [500, 260], rails: [760, 32], fire: [200, 100], smoke: [100, 420], water: [900, 200], crowd: [740, 260], rubble: [300, 80], sparkle: [200, 200] };
 export const propSize = (name, custom = {}) => (custom[name] ? [custom[name].span || 300, (custom[name].span || 300) * 0.8] : PROP_SIZE[name] || [300, 300]);
 export const PROP_NAMES = Object.keys(P);
+// ---- finishing: the people have an ink outline and light from above, now every prop has them too ----
+const FLAT = new Set(['sparkle', 'smoke', 'fire', 'water', 'crowd', 'pit', 'mound', 'rails', 'rubble']);   // soft or lying on the ground: left as they are
+const MOVING = new Set(['tree', 'pine', 'clock', 'flag', 'wagon', 'ship', 'train']);                        // drawn from the clock: finished again every frame, the rest once
+const INK = '#2A2036';
+const sprites = new Map();                                       // a finished prop is drawn once per size, then only copied (the camera moves every frame)
+let scratch = null, sil = null;
+const fit = (c, w, h) => {
+  if (c && c.width >= w && c.height >= h) return c;
+  const nw = Math.max(w, c ? c.width : 0, 256), nh = Math.max(h, c ? c.height : 0, 256);
+  const n = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(nw, nh) : document.createElement('canvas');
+  n.width = nw; n.height = nh; return n;
+};
+/** paint(c) into the rectangle (0,0,bw,bh) of ctx s of `scratch`: the prop, a top light on it, and its ink outline; the result is in `scratch` (drawn at x0,y0 later) */
+function bake(bw, bh, m, r, paint) {
+  scratch = fit(scratch, bw, bh); sil = fit(sil, bw, bh);
+  const s = scratch.getContext('2d'), q = sil.getContext('2d');
+  s.setTransform(1, 0, 0, 1, 0, 0); s.globalCompositeOperation = 'source-over'; s.globalAlpha = 1; s.clearRect(0, 0, bw, bh);
+  s.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]); paint(s); s.setTransform(1, 0, 0, 1, 0, 0);
+  s.globalCompositeOperation = 'source-atop';                     // light from above: a bright top, a darker bottom, only on the prop itself
+  const gr = s.createLinearGradient(0, 0, 0, bh); gr.addColorStop(0, 'rgba(255,255,255,0.17)'); gr.addColorStop(0.45, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(25,15,45,0.22)');
+  s.fillStyle = gr; s.fillRect(0, 0, bw, bh); s.globalCompositeOperation = 'source-over';
+  q.setTransform(1, 0, 0, 1, 0, 0); q.globalCompositeOperation = 'source-over'; q.globalAlpha = 1; q.clearRect(0, 0, bw, bh);
+  q.drawImage(scratch, 0, 0, bw, bh, 0, 0, bw, bh); q.globalCompositeOperation = 'source-in'; q.fillStyle = INK; q.fillRect(0, 0, bw, bh); q.globalCompositeOperation = 'source-over';
+  return { s, q, r };
+}
+function finished(g, name, o, custom, paint) {
+  const M = g.getTransform && g.getTransform(), cv = g.canvas;
+  if (!M || !cv || FLAT.has(name) || (typeof OffscreenCanvas === 'undefined' && typeof document === 'undefined')) { paint(g); return; }
+  const [pw, ph] = propSize(name, custom), bx0 = -pw * 0.66, bx1 = pw * 0.66, by0 = -ph * 1.12, by1 = ph * 0.16;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const x of [bx0, bx1]) for (const y of [by0, by1]) { const X = M.a * x + M.c * y + M.e, Y = M.b * x + M.d * y + M.f; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+  if (!isFinite(x0 + x1 + y0 + y1) || x1 < -40 || y1 < -40 || x0 > cv.width + 40 || y0 > cv.height + 40) return;       // not on the picture
+  if (MOVING.has(name)) {                                         // finished again every frame, only the part that is on the picture
+    x0 = Math.floor(Math.max(x0 - 8, -40)); y0 = Math.floor(Math.max(y0 - 8, -40)); x1 = Math.ceil(Math.min(x1 + 8, cv.width + 40)); y1 = Math.ceil(Math.min(y1 + 8, cv.height + 40));
+    const bw = x1 - x0, bh = y1 - y0;
+    if (bw < 4 || bh < 4) return;
+    if (bw > 3000 || bh > 3000) { paint(g); return; }
+    const { q, r } = bake(bw, bh, [M.a, M.b, M.c, M.d, M.e - x0, M.f - y0], Math.max(1.8, Math.min(5, Math.hypot(M.a, M.b) * 2.6)), paint);
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+    for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; g.drawImage(sil, 0, 0, bw, bh, x0 + Math.cos(a) * r, y0 + Math.sin(a) * r, bw, bh); }
+    g.drawImage(scratch, 0, 0, bw, bh, x0, y0, bw, bh); g.restore(); void q;
+    return;
+  }
+  const sc = Math.hypot(M.a, M.b) || 1, sb = Math.pow(2, Math.ceil(Math.log2(sc) * 2) / 2), pad = 8;          // the size is rounded up to the next step of 1.41x
+  const key = `${name}|${o.c || ''}|${o.text || ''}|${sb.toFixed(2)}`;
+  let e = sprites.get(key);
+  if (!e) {
+    const w = Math.ceil((bx1 - bx0) * sb + 2 * pad), h = Math.ceil((by1 - by0) * sb + 2 * pad);
+    if (w > 4096 || h > 4096) { paint(g); return; }
+    const r = Math.max(1.8, Math.min(5, sb * 2.6));
+    bake(w, h, [sb, 0, 0, sb, -bx0 * sb + pad, -by0 * sb + pad], r, paint);
+    const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : document.createElement('canvas'); c.width = w; c.height = h;
+    const t = c.getContext('2d');
+    for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; t.drawImage(sil, 0, 0, w, h, Math.cos(a) * r, Math.sin(a) * r, w, h); }
+    t.drawImage(scratch, 0, 0, w, h, 0, 0, w, h);
+    e = { c, w, h, pad, sb }; sprites.set(key, e);
+    if (sprites.size > 48) sprites.delete(sprites.keys().next().value);
+  }
+  g.drawImage(e.c, bx0 - e.pad / e.sb, by0 - e.pad / e.sb, e.w / e.sb, e.h / e.sb);
+}
 export function drawProp(g, name, o = {}, custom = {}) {
-  if (custom[name]) { drawBlueprint(g, custom[name], o); return true; }
-  if (P[name]) { g.save(); P[name](g, o); g.restore(); return true; }
+  if (custom[name]) { finished(g, name, o, custom, (c) => drawBlueprint(c, custom[name], o)); return true; }
+  if (P[name]) { finished(g, name, o, custom, (c) => { c.save(); P[name](c, o); c.restore(); }); return true; }
   return false;
 }
+

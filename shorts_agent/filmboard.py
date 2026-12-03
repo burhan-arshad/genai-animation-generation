@@ -38,7 +38,7 @@ CAMERAS = ["static", "push_in", "pull_out", "pan_left", "pan_right", "drift", "c
 FRAMINGS = ["establishing", "wide", "full", "medium", "close", "extreme_close"]
 TRANSITIONS = ["cut", "fade", "dissolve", "whip", "wipe", "flash", "iris"]
 EFFECTS = ["none", "shake", "quake", "flash", "storm", "dutch"]
-FXS = ["none", "dust", "rain", "snow", "embers", "confetti", "leaves", "fireflies"]
+FXS = ["none", "dust", "rain", "snow", "embers", "confetti", "leaves", "fireflies", "fog"]
 ACTS = ["", "jump", "shake", "bow", "pop", "nod"]
 MOVES = ["pop", "rise", "drop", "slide_l", "slide_r", "grow", "shake", "spin", "none"]
 STYLES_C = ["label", "pop", "stamp"]
@@ -134,6 +134,38 @@ def canon(name) -> str:
     n = re.sub(r"[^a-z0-9_]", "", str(name or "").strip().lower().replace(" ", "_").replace("-", "_"))[:24]
     return ALIAS.get(n, n)
 
+def vary_staging(shots: list[dict]) -> int:
+    """The same people at the same places in shot after shot look like one frozen picture. From the second shot of such a run on, the people are staged again:
+    the places shift, one person turns round, still people get another gesture, and every third one walks a few steps."""
+    sig = [(s["set"], tuple(a["who"] for a in s["actors"]), tuple(round(a["x0"] / 4) for a in s["actors"])) if s["actors"] else None for s in shots]
+    changed, r = 0, 0
+    for i in range(1, len(shots)):
+        r = r + 1 if sig[i] is not None and sig[i] == sig[i - 1] else 0
+        if not r:
+            continue
+        n = len(shots[i]["actors"])
+        xs = [a["x0"] + [0, 2, -2, 1][(r + k) % 4] for k, a in enumerate(shots[i]["actors"])]
+        shift = [-8, 6, -4, 9][r % 4] * (1.5 if n == 1 else 1)         # the whole group moves, so nobody walks into a neighbour
+        lo, hi = min(xs) + shift, max(xs) + shift
+        shift += max(0, 10 - lo) - max(0, hi - 90)
+        for k, a in enumerate(shots[i]["actors"]):
+            a["x0"] = round(max(5, min(95, xs[k] + shift)), 1)
+            a["x1"] = a["x0"]
+            if (r + k) % 3 == 0:
+                a["face"] = "l" if a["x0"] > 50 else "r"
+            cur = a["arms"]["r"] if isinstance(a["arms"], dict) else a["arms"]
+            if cur == "down" and not a["beats"]:
+                a["arms"] = {"l": "down", "r": ARM_CYCLE[(r + k) % 4]} if isinstance(a["arms"], dict) else ARM_CYCLE[(r + k) % 4]
+        if r % 3 == 2:
+            w = shots[i]["actors"][0]
+            w["legs"] = w["legs"] if w["legs"] == "dance" else "walk"
+            mid = sum(a["x0"] for a in shots[i]["actors"]) / n
+            step = (14 if w["x0"] < 50 else -14) if n == 1 else (12 if w["x0"] >= mid else -12)       # one person walks to the middle, in a group the first walks away from the others
+            w["x1"] = round(max(8, min(92, w["x0"] + step)), 1)
+        changed += 1
+    return changed
+
+
 def polish(shots: list[dict], sets: dict, key_prop: str, label: str) -> list[str]:
     """The quality notes are repaired in code (an object in every shot, people, acting, camera variety, moving objects, a callout)
     instead of sending the whole story back to the AI: a retry costs minutes and thousands of tokens."""
@@ -172,6 +204,9 @@ def polish(shots: list[dict], sets: dict, key_prop: str, label: str) -> list[str
             lively += 1
     if k:
         notes.append(f"{k} still person/people got a gesture")
+    restaged = vary_staging(shots)
+    if restaged:
+        notes.append(f"{restaged} shot(s) repeated the same line-up: the people were re-staged")
     cams0, fr0 = {s["camera"] for s in shots}, {s["framing"] for s in shots}
     for i, s in enumerate(shots):
         if len({x["camera"] for x in shots}) >= 4:
@@ -534,7 +569,7 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
                 if len(beat) > 1:
                     beats.append(beat)
             sh["actors"].append({"who": who, "x0": round(_num(a.x0, -20, 120, 40), 1), "x1": round(_num(a.x1, -20, 120, a.x0), 1), "d": int(_num(a.d, 0, 2, 1)),
-                                 "face": _pick(a.face, ["l", "r"], ""), "mood": _pick(a.mood, MOODS, "neutral"), "arms": arm, "legs": _pick(a.legs, ["stand", "sit", "walk", "run"], "stand"),
+                                 "face": _pick(a.face, ["l", "r"], ""), "mood": _pick(a.mood, MOODS, "neutral"), "arms": arm, "legs": _pick(a.legs, ["stand", "sit", "walk", "run", "dance"], "stand"),
                                  "talk": bool(a.talk), "held": {"r": canon(a.held)} if canon(a.held) in known else {}, "beats": sorted(beats, key=lambda b: b["t"])})
         for p in sd.props[:8]:
             nm = canon(p.name)
@@ -700,11 +735,12 @@ OBJECTS (built in): {', '.join(PROPS + sorted(EXTRA_PROPS))}.
 CUSTOM OBJECTS: for the story's own special things that are not in that list (an invention, a machine, a document) design them in `custom_props`:
 name, span (width in px, 150-500) and parts of plain shapes in a 100x100 box (x -50..50 left to right, y 0..100 from the ground up):
 rect/circle/ellipse (x, y = centre, w, h), poly/line (pts = [[x,y],...]), text (text, h = size). 6-14 parts, 2-4 colours, a recognisable silhouette.
+HOW TO DRAW ONE: the object seen from the side, ONE big body shape first (poly or rect), then 4-8 details on it (straps, laces, windows, handles, a dark shadow part under it); never loose ovals. A viewer must name it in one second: a shoe = a poly sole + a poly upper + a rect heel + two small laces lines + a dark ellipse opening. If it cannot be drawn recognisably (an idea, a disease, a theory) use a built-in object or question_mark instead.
 Then use the name in `props` or `intro_prop`.
 SHOTS: at least one per story line, in order (a line longer than 3 s gets two: the second has `word` = the first spoken word of its second half).
 `line` = script line index, `word` = a spoken word of that line where the shot starts ("" = the start of the line). Each shot: set, framing {', '.join(FRAMINGS)},
 camera {', '.join(CAMERAS)}, transition {', '.join(TRANSITIONS)}, effect {', '.join(EFFECTS)}, fx {', '.join(FXS)}, actors, props, callouts, note (what the viewer sees).
-ACTING: every actor has a start mood and arms pose ({', '.join(ARMS)}; both-arm poses: {', '.join(sorted(BOTH_ARMS))}), legs {{stand, sit, walk, run}}, x0 -> x1
+ACTING: every actor has a start mood and arms pose ({', '.join(ARMS)}; both-arm poses: {', '.join(sorted(BOTH_ARMS))}), legs {{stand, sit, walk, run, dance}} (dance = dancing, a festival, a celebration or a crowd in a frenzy: use it, a dancing crowd that stands still is a mistake), x0 -> x1
 (different = the person walks), face l|r (which way they look), talk true for whoever speaks, `held` = an object name in the hand, and `beats` = changes on a spoken
 word: {{word, mood, arms, act (jump, shake, bow, pop, nod or ""), face}}. Give beats in most shots (shock when the object appears, joy on the payoff, worry in trouble).
 Moods: {', '.join(MOODS)}. Objects MOVE: give some a move ({', '.join(MOVES)}).
@@ -972,3 +1008,4 @@ def build_shots(project: Path) -> None:
         last = story if not last else last
         prompt = f"{base}\n\nYour previous story object:\n{draft.model_dump_json()}\n\nIt has these problems. Fix them and return the FULL corrected story object:\n- " + "\n- ".join(problems)
         raise RuntimeError("The director could not deliver a clean story after retries:\n- " + "\n- ".join(problems))
+

@@ -377,6 +377,8 @@ def synthesize(project: Path) -> float:
     print(f"[voice] actor {s['voice']}, {len(cut)} scene(s), directed by {'the AI voice director' if directed else 'rules'}, intensity {s['intensity']}")
     pcm = silence(float(script.get("lead", 0.3)))
     spoken = [speakable(t) for t in lines]                 # no hyphen, dash or symbol is read out; script.json and the captions keep their own text
+    (project / "data").mkdir(exist_ok=True)
+    (project / "data" / "spoken.txt").write_text("\n".join(spoken), encoding="utf-8")      # exactly what the voice is given (open it if a symbol is still read out)
     for k, idxs in enumerate(cut):
         text = " ".join(spoken[i] for i in idxs)
         words = len(text.split())

@@ -60,6 +60,29 @@ def upload_defaults(key: str | None = None) -> dict:
     return niche.load(key or styles.default_key()).get("upload", {}) if (key or styles.default_key()) in niche.available() else {}
 
 
+def chapter_lines(project: Path, s: dict) -> str:
+    """YouTube chapters for a long episode: '0:00 Title' lines (the first at 0:00, at least 3 chapters, each one at least 10 seconds long)."""
+    try:
+        tl = json.loads((project / "data" / "lines.json").read_text(encoding="utf-8"))["lines"]
+    except (OSError, ValueError, KeyError):
+        return ""
+    first: dict[int, int] = {}
+    for i, l in enumerate(s["lines"]):
+        first.setdefault(int(l.get("ch", 0)), i)
+    out: list[tuple[float, str]] = []
+    for c in s.get("chapters") or []:
+        i = first.get(int(c["ch"]))
+        if i is None or i >= len(tl):
+            continue
+        t = 0.0 if not out else float(tl[i]["start"])
+        if out and t - out[-1][0] < 10:
+            continue
+        out.append((t, str(c["title"]).strip()[:60]))
+    if len(out) < 3:
+        return ""
+    return "Chapters:\n" + "\n".join(f"{int(t) // 60}:{int(t) % 60:02d} {title}" for t, title in out)
+
+
 def build_metadata(project: Path, key: str | None = None) -> dict:
     u = upload_defaults(key)
     s = json.loads((project / "script.json").read_text(encoding="utf-8"))
@@ -87,7 +110,9 @@ def build_metadata(project: Path, key: str | None = None) -> dict:
         title = f"{ser['title']} | Episode {ser['ep']}: {ser['ep_title']}"
         title = title[:95].rsplit(" ", 1)[0] if len(title) > 95 else title
         nxt = f" Next: {ser['next_title']}." if ser.get("next_title") else ""
-        desc = "\n\n".join([ser.get("logline", ""), f"Episode {ser['ep']} of {ser['eps']}.{nxt}", footer, u.get("hashtags", "#mystery").replace("#shorts", "").strip()])
+        desc = "\n\n".join([x for x in (ser.get("logline", ""), f"Episode {ser['ep']} of {ser['eps']}.{nxt}", chapter_lines(project, s), footer,
+                                          u.get("hashtags", "#mystery").replace("#shorts", "").strip()) if x])
+        tags = [t for t in tags if t != "shorts"]                                   # a seven minute film is not a Short
     meta = {"title": title, "description": desc[:4900], "tags": tags}
     if s.get("language"):
         meta["defaultLanguage"] = meta["defaultAudioLanguage"] = s["language"]

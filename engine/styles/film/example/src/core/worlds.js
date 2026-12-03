@@ -36,7 +36,103 @@ function hillLayer(p, y0, amp, freq, seed, col, trees) {
     g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.lineTo(WW + 900, 2600); g.lineTo(-900, 2600); g.closePath(); g.fillStyle = col; g.fill();
     if (trees) for (let i = 0; i < 26; i++) { const x = -600 + i * 150 + rnd(i + seed) * 60, y = y0 + Math.sin(x * freq + seed) * amp + Math.sin(x * freq * 2.3 + seed * 2) * amp * 0.4 + 6, s = 26 + rnd(i) * 22; circ(g, x, y - s * 1.4, s, shade(col, 0.82)); rr(g, x - 3, y - s * 0.6, 6, s * 0.7, 2); g.fillStyle = shade(col, 0.6); g.fill(); } } };
 }
+// the ground in front of the actors: tufts and flowers, cracks and pebbles, puddles, sand ripples. Nearer (lower) things are bigger.
+function groundDetail(pal, groundY, kind) {
+  const dark = pal === PAL.night ? 0.55 : pal === PAL.dusk ? 0.8 : 1, base = kind === 'dirt' || kind === 'stone' ? pal.dirt : kind === 'sand' ? '#E8C98A' : pal.grass;
+  return (g, t) => {
+    for (let i = 0; i < 170; i++) {
+      const x = -700 + rnd(i * 3.1 + 1) * (WW + 1400), v = rnd(i * 7.7 + 2), y = groundY - 40 + v * 560, k = 0.55 + v * 1.0;
+      if (kind === 'grass') {
+        if (i % 4 === 0) { const c = ['#F4F1E8', '#F4C542', '#F08AA8'][i % 3]; g.strokeStyle = shade('#4E8A55', dark); g.lineWidth = 3 * k; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - 26 * k); g.stroke(); circ(g, x, y - 28 * k, 7 * k, shade(c, dark)); circ(g, x, y - 28 * k, 2.6 * k, shade('#E8A33A', dark)); }
+        else if (i % 7 === 1) ell(g, x, y, 16 * k, 6 * k, shade('#9AA19A', dark));
+        else { g.strokeStyle = shade(base, 0.68); g.lineWidth = 3.5 * k; g.lineCap = 'round'; for (let b = -1; b <= 1; b++) { g.beginPath(); g.moveTo(x + b * 7 * k, y); g.quadraticCurveTo(x + b * 10 * k, y - 14 * k, x + b * 13 * k + Math.sin(t * 1.5 + i) * 2, y - 26 * k); g.stroke(); } }
+      } else if (kind === 'dirt' || kind === 'stone') {
+        if (i % 9 === 0 && kind === 'stone') { ell(g, x, y + 8 * k, 60 * k, 13 * k, alpha(pal.top, 0.35)); ell(g, x - 14 * k, y + 5 * k, 24 * k, 4 * k, 'rgba(255,255,255,0.35)'); }
+        else if (i % 3 === 0) { g.strokeStyle = shade(base, 0.62); g.lineWidth = 2.5 * k; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 18 * k, y + 6 * k); g.lineTo(x + 30 * k, y - 2 * k); g.lineTo(x + 52 * k, y + 5 * k); g.stroke(); }
+        else { ell(g, x, y, 14 * k, 6 * k, shade(base, 0.7)); ell(g, x - 3 * k, y - 2 * k, 8 * k, 3 * k, shade(base, 1.12)); }
+      } else if (kind === 'sand') {
+        if (i % 6 === 0) { ell(g, x, y, 18 * k, 8 * k, shade('#B98A55', dark)); ell(g, x - 4 * k, y - 3 * k, 9 * k, 3.5 * k, shade('#D2A872', dark)); }
+        else { g.strokeStyle = shade(base, i % 2 ? 1.07 : 0.88); g.lineWidth = 3.5 * k; g.lineCap = 'round'; g.beginPath(); g.moveTo(x - 60 * k, y); g.quadraticCurveTo(x, y - 10 * k, x + 60 * k, y); g.stroke(); }
+      }
+    }
+  };
+}
 function groundLayer(pal, groundY, kind = 'grass') {
+  const detail = ['grass', 'dirt', 'stone', 'sand'].includes(kind) ? groundDetail(pal, groundY, kind) : null;
+  const L = groundLayerBase(pal, groundY, kind);
+  return detail ? { p: L.p, draw(g, t) { L.draw(g, t); detail(g, t); } } : L;
+}
+// light that comes from somewhere: a glow round every lamp and a pool of light on the ground (dusk and night only)
+function glowLayer(pal, time, groundY, kind) {
+  const spots = kind === 'street' ? [300, 1100, 1900].map((x) => ({ x, y: groundY - 560, gy: groundY - 80 })) : kind === 'room' ? [{ x: 1200, y: 236, gy: groundY - 20, wall: true }] : [];
+  const a = time === 'night' ? 1 : 0.6;
+  return { p: 1, draw(g, t) {
+    g.save(); g.globalCompositeOperation = 'lighter';
+    spots.forEach((s, i) => {
+      const fl = 1 + Math.sin(t * 2.3 + i * 1.7) * 0.03;
+      if (!s.wall) { const gr = g.createRadialGradient(s.x, s.y, 6, s.x, s.y, 420 * fl); gr.addColorStop(0, `rgba(255,225,150,${0.5 * a})`); gr.addColorStop(1, 'rgba(255,225,150,0)'); g.fillStyle = gr; g.fillRect(s.x - 440, s.y - 440, 880, 880); }
+      g.save(); g.translate(s.x, s.gy); g.scale(1, 0.2); const gp = g.createRadialGradient(0, 0, 10, 0, 0, 420); gp.addColorStop(0, `rgba(255,220,140,${0.34 * a})`); gp.addColorStop(1, 'rgba(255,220,140,0)'); g.fillStyle = gp; g.fillRect(-440, -440, 880, 880); g.restore();
+    });
+    g.restore();
+  } };
+}
+// the study (every video opens and ends here): wall lights, a moulding, a globe and a chest at the edges of the picture
+function studyDetail(groundY) {
+  const floorY = groundY - 130;
+  return { p: 0.97, draw(g, t) {
+    g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(-900, floorY - 230, WW + 1800, 14); g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(-900, floorY - 216, WW + 1800, 10);
+    [700, 1700].forEach((x, i) => {
+      const y = floorY - 560, fl = 1 + Math.sin(t * 1.7 + i * 2.1) * 0.04;
+      g.fillStyle = '#C98B2E'; g.fillRect(x - 6, y - 34, 12, 60); poly(g, [[x - 34, y + 70], [x + 34, y + 70], [x + 20, y + 20], [x - 20, y + 20]], '#E8D6A8', INKC, 4); g.beginPath(); g.ellipse(x, y + 70, 34, 7, 0, 0, TAU); g.fillStyle = '#FFE9A8'; g.fill();
+      g.save(); g.globalCompositeOperation = 'lighter'; const gr = g.createRadialGradient(x, y + 90, 8, x, y + 90, 300 * fl); gr.addColorStop(0, 'rgba(255,215,140,0.24)'); gr.addColorStop(1, 'rgba(255,215,140,0)'); g.fillStyle = gr; g.fillRect(x - 320, y - 240, 640, 640); g.restore();
+    });
+    g.save(); g.translate(690, floorY + 60); g.scale(0.9, 0.9); drawProp(g, 'globe', {}); g.restore();
+    g.save(); g.translate(1740, floorY + 70); g.scale(0.8, 0.8); drawProp(g, 'chest', {}); g.restore();
+  } };
+}
+const INKC = '#2A2036';
+// the room: a clock on the wall, a rug under the actors, a plant in the corner
+function roomExtras(pal, groundY) {
+  const floorY = groundY - 130, dark = pal === PAL.night ? 0.55 : pal === PAL.dusk ? 0.8 : 1;
+  const wall = { p: 0.94, draw(g, t) { g.save(); g.translate(1000, floorY - 430); g.scale(0.75, 0.75); drawProp(g, 'clock', { t }); g.restore(); } };
+  const floor = { p: 1, draw(g, t) {
+    rr(g, 690, groundY - 40, 1020, 230, 26); g.fillStyle = shade('#8C2F3A', dark); g.fill();
+    rr(g, 720, groundY - 20, 960, 190, 18); g.strokeStyle = shade('#E0B25A', dark); g.lineWidth = 6; g.stroke();
+    for (let i = 0; i < 9; i++) { g.fillStyle = alpha('#E0B25A', 0.35 * dark); g.fillRect(760 + i * 100, groundY + 6, 40, 4); g.fillRect(760 + i * 100, groundY + 150, 40, 4); }
+    g.save(); g.translate(1730, groundY + 10); poly(g, [[-46, -70], [46, -70], [34, 0], [-34, 0]], shade('#B5643C', dark), INKC, 4); g.translate(0, -70); g.scale(0.55, 0.55); drawProp(g, 'bush', {}); g.restore();
+  } };
+  return [wall, floor];
+}
+// wires across the street with birds on them
+function wires(pal, groundY, time) {
+  return { p: 0.6, draw(g, t) {
+    g.strokeStyle = alpha('#241F3E', 0.6); g.lineWidth = 3;
+    [[-900, groundY - 980, 4400, 120], [-900, groundY - 900, 4400, 90]].forEach(([x0, y0, w, sag]) => { g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x0 + w / 2, y0 + sag * 2, x0 + w, y0); g.stroke(); });
+    if (time === 'night') return;
+    for (let i = 0; i < 4; i++) { const x = 500 + i * 430 + rnd(i) * 80, y = groundY - 980 + 2 * 120 * 0.5 - 6 + Math.sin(x * 0.0014) * 0, hop = Math.max(0, Math.sin(t * 1.3 + i * 2.1)) ** 8 * 8;
+      g.fillStyle = 'rgba(36,31,62,0.85)'; g.beginPath(); g.ellipse(x, y - 16 - hop, 17, 12, 0, 0, TAU); g.fill(); g.beginPath(); g.arc(x + 14, y - 26 - hop, 8, 0, TAU); g.fill(); poly(g, [[x + 21, y - 27 - hop], [x + 31, y - 24 - hop], [x + 21, y - 22 - hop]], '#C98B2E'); poly(g, [[x - 14, y - 16 - hop], [x - 34, y - 8 - hop], [x - 12, y - 8 - hop]], 'rgba(36,31,62,0.85)'); }
+  } };
+}
+// a ship far out at sea
+function farShip(pal, groundY) {
+  return { p: 0.12, draw(g, t) { const x = 700 + Math.sin(t * 0.05) * 140 + t * 4 % 600, y = groundY - 262 + Math.sin(t * 0.9) * 2; g.save(); g.translate(x, y); g.fillStyle = shade(pal.far, 0.7); poly(g, [[-70, 0], [70, 0], [52, 22], [-54, 22]], shade(pal.far, 0.7)); poly(g, [[-4, -4], [-4, -86], [44, -8]], shade(pal.far, 0.82)); poly(g, [[-10, -4], [-10, -70], [-48, -8]], shade(pal.far, 0.9)); g.restore(); } };
+}
+// dark shapes at the bottom edge of the picture, in front of the actors: depth without hiding a face
+function foregroundLow(kind, pal, groundY) {
+  const col = shade(pal.near, 0.3);
+  return { p: 1.22, front: true, draw(g, t) {
+    [-60, 820, 1590, 2500].forEach((x, i) => {
+      const y = groundY + 520 + (i % 2) * 20;
+      g.save(); g.translate(x, y); g.fillStyle = col;
+      if (kind === 'street' || kind === 'city') { if (i % 2) { g.fillRect(-60, -150, 120, 150); g.fillRect(-72, -164, 144, 18); } else { g.fillRect(-52, -170, 104, 170); g.beginPath(); g.ellipse(0, -170, 52, 14, 0, 0, TAU); g.fill(); g.fillRect(-56, -110, 112, 10); } }
+      else if (kind === 'desert') { if (i % 2) { g.beginPath(); g.ellipse(0, -30, 90, 34, 0, 0, TAU); g.fill(); g.beginPath(); g.ellipse(70, -12, 50, 20, 0, 0, TAU); g.fill(); } else { rr(g, -22, -250, 44, 250, 22); g.fill(); rr(g, -86, -170, 28, 90, 14); g.fill(); rr(g, -86, -100, 80, 26, 13); g.fill(); rr(g, 58, -210, 28, 100, 14); g.fill(); rr(g, 6, -120, 80, 26, 13); g.fill(); } }
+      else if (kind === 'sea') { rr(g, -22, -160, 44, 160, 10); g.fill(); g.beginPath(); g.ellipse(0, -160, 30, 12, 0, 0, TAU); g.fill(); g.strokeStyle = col; g.lineWidth = 14; g.lineCap = 'round'; g.beginPath(); g.moveTo(-22, -110); g.quadraticCurveTo(-120, -70, -150, -10); g.stroke(); }
+      else if (kind === 'room') { for (let k = -3; k <= 3; k++) { g.save(); g.rotate(k * 0.28 + Math.sin(t * 1.2 + k) * 0.03); g.beginPath(); g.ellipse(0, -120, 24, 120, 0, 0, TAU); g.fill(); g.restore(); } }
+      g.restore();
+    });
+  } };
+}
+function groundLayerBase(pal, groundY, kind = 'grass') {
   return { p: 1, draw(g, t) {
     if (kind === 'grass') { vgrad(g, -900, groundY - 120, WW + 1800, 700, [[0, pal.grass], [1, shade(pal.grass, 0.8)]]); g.fillStyle = shade(pal.grass, 0.8); g.fillRect(-900, groundY + 580, WW + 1800, 2400); for (let i = 0; i < 90; i++) { const x = rnd(i) * (WW + 600) - 300, y = groundY - 110 + rnd(i + 50) * 520; g.strokeStyle = shade(pal.grass, i % 2 ? 1.18 : 0.78); g.lineWidth = 4; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y - 16); g.moveTo(x, y); g.lineTo(x + 7, y - 14); g.stroke(); }
       g.beginPath(); g.moveTo(-900, groundY - 120); for (let x = -900; x <= WW + 900; x += 40) g.lineTo(x, groundY - 120 - Math.sin(x * 0.01) * 6); g.lineTo(WW + 900, groundY - 150); g.lineTo(-900, groundY - 150); g.closePath(); g.fillStyle = shade(pal.grass, 1.12); g.fill(); }
@@ -88,7 +184,7 @@ function roomLayers(pal, groundY, def) {
     const gr = g.createRadialGradient(1200, 240, 10, 1200, 240, 620); gr.addColorStop(0, 'rgba(255,225,150,0.35)'); gr.addColorStop(1, 'rgba(255,225,150,0)'); g.fillStyle = gr; g.fillRect(500, -300, 1400, 1400); g.restore();
   } };
   const floor = groundLayer(pal, groundY, 'wood');
-  return [wall, floor];
+  return [wall, floor, ...roomExtras(pal, groundY)];
 }
 const WOOD = () => '#6B4526';
 
@@ -164,20 +260,23 @@ export function makeSet(def) {
   const add = (l) => { if (l) L.push(l); };
   if (kind === 'map') { add(mapLayer(def)); return { kind, time, groundY, layers: L, light: null, bare: true }; }
   if (kind === 'card') { add(cardLayer(pal)); return { kind, time, groundY, layers: L, light: null, bare: true }; }
-  if (kind === 'room') { roomLayers(pal, groundY, def).forEach(add); add(dressLayer(def, groundY)); add(windowBeams(time)); return { kind, time, groundY, layers: L, light: pal.light, indoor: true }; }
-  if (kind === 'study') { studyLayers(pal, groundY, def).forEach(add); add(dressLayer(def, groundY)); return { kind, time, groundY, layers: L, light: null, indoor: true, panel: { x: 1200, y: 700 + (WIDE ? 140 : 0), w: 600, h: 460 } }; }
+  if (kind === 'room') { roomLayers(pal, groundY, def).forEach(add); add(dressLayer(def, groundY)); add(windowBeams(time)); if (time !== 'day') add(glowLayer(pal, time, groundY, 'room')); add(foregroundLow('room', pal, groundY)); return { kind, time, groundY, layers: L, light: pal.light, indoor: true }; }
+  if (kind === 'study') { studyLayers(pal, groundY, def).forEach(add); add(studyDetail(groundY)); add(dressLayer(def, groundY)); return { kind, time, groundY, layers: L, light: null, indoor: true, panel: { x: 1200, y: 700 + (WIDE ? 140 : 0), w: 600, h: 460 } }; }
   add(skyLayer(pal, groundY, time, { sun: kind !== 'sea' || true }));
   add(cloudLayer(pal, groundY, time));
   if (['day', 'dawn', 'dusk'].includes(time) && kind !== 'sea') add(raysLayer(pal, groundY, time));
   if (time === 'day' || time === 'dawn') add(birdsLayer(groundY));
   if (kind === 'field') { add(hillLayer(0.25, groundY - 460, 70, 0.0032, 1, pal.far)); add(hillLayer(0.45, groundY - 300, 60, 0.0045, 3, pal.mid, true)); add(hillLayer(0.7, groundY - 190, 40, 0.006, 6, pal.near, true)); add(groundLayer(pal, groundY, 'grass')); }
-  if (kind === 'street') { add(skyline(0.3, groundY - 280, shade(pal.far, 0.95), 5, false, false, false)); add(buildings(pal, groundY, def)); add(groundLayer(pal, groundY, 'dirt'));
+  if (kind === 'street') { add(skyline(0.3, groundY - 280, shade(pal.far, 0.95), 5, false, false, false)); add(wires(pal, groundY, time)); add(buildings(pal, groundY, def)); add(groundLayer(pal, groundY, 'dirt'));
     add({ p: 1, draw(g, t) { g.fillStyle = shade(pal.dirt, 1.18); g.fillRect(-900, groundY - 140, WW + 1800, 70); for (let x = -900; x < WW + 900; x += 120) { g.fillStyle = shade(pal.dirt, 0.95); g.fillRect(x, groundY - 140, 4, 70); } [300, 1100, 1900].forEach((x) => { g.save(); g.translate(x, groundY - 110); drawProp(g, 'lamp', {}); g.restore(); }); } }); }
   if (kind === 'city') { add(skyline(0.25, groundY - 380, shade(pal.far, 1.0), 12, false, false, false)); add(skyline(0.5, groundY - 200, shade(pal.mid, 0.9), 33, true, time !== 'day', true)); add(skyline(0.8, groundY - 120, shade(pal.near, 0.85), 61, true, time !== 'day', true)); add(groundLayer(pal, groundY, 'stone')); }
   if (kind === 'desert') { add(hillLayer(0.3, groundY - 340, 80, 0.0028, 2, '#E8B77A')); add(hillLayer(0.55, groundY - 220, 70, 0.004, 5, '#D9A15F')); add(groundLayer(pal, groundY, 'sand')); }
   if (kind === 'mountain') { add({ p: 0.3, draw(g, t) { for (let i = 0; i < 6; i++) { const x = -300 + i * 520, h = 520 + rnd(i) * 300; poly(g, [[x - 360, groundY - 160], [x, groundY - 160 - h], [x + 360, groundY - 160]], pal.far); poly(g, [[x - 90, groundY - 160 - h + 230], [x, groundY - 160 - h], [x + 90, groundY - 160 - h + 230], [x + 36, groundY - 160 - h + 190], [x, groundY - 160 - h + 250], [x - 40, groundY - 160 - h + 196]], '#F4F1E8'); } } }); add(hillLayer(0.55, groundY - 250, 60, 0.004, 4, pal.mid, true)); add(groundLayer(pal, groundY, 'grass')); }
-  if (kind === 'sea') { const s = seaLayers(pal, groundY, def); add(s.water); if (s.deck) add(s.deck); add(dressLayer(def, groundY)); add(s.front); return { kind, time, groundY, layers: L, light: pal.light }; }
+  if (kind === 'sea') { const s = seaLayers(pal, groundY, def); add(s.water); if (s.deck) add(s.deck); add(dressLayer(def, groundY)); add(farShip(pal, groundY)); add(s.front); add(foregroundLow('sea', pal, groundY)); return { kind, time, groundY, layers: L, light: pal.light }; }
+  if (kind === 'street' && time !== 'day') add(glowLayer(pal, time, groundY, 'street'));
   add(dressLayer(def, groundY));
   if (kind === 'field' || kind === 'mountain') add(foregroundGrass(pal, groundY));
+  if (['street', 'city', 'desert'].includes(kind)) add(foregroundLow(kind, pal, groundY));
   return { kind, time, groundY, layers: L, light: pal.light };
 }
+

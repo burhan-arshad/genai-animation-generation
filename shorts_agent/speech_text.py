@@ -8,6 +8,7 @@ Only the text sent to the voice is cleaned. script.json keeps its own text, so t
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _URL = re.compile(r"https?://\S+|www\.\S+", re.I)
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
@@ -31,6 +32,7 @@ def speakable(text: str) -> str:
     t = _QUOTES.sub("", t)
     t = t.replace("(", ", ").replace(")", ", ").replace(";", ", ").replace(":", ", ")
     t = _SPACE_SYMBOLS.sub(" ", t)
+    t = "".join(ch if (ch.isalnum() or ch in " .,!?'\u200c\u200d" or unicodedata.category(ch).startswith("M")) else " " for ch in t)     # whatever else is left is silent
     t = re.sub(r"\s+", " ", t)
     t = re.sub(r"\s+([,.!?])", r"\1", t)
     t = re.sub(r",(\s*,)+", ",", t)

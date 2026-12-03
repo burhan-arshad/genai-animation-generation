@@ -12,7 +12,7 @@ spoken in ONE pass, so the intonation flows naturally; then every cut inside a s
 to the nearest pause, else placed by length). "gap" (on a sentence's last line) = the pause after that sentence.
 Write numbers the way they're SAID. Then run words.py for the word timings.
 """
-import argparse, json, os, re, sys, urllib.request
+import argparse, json, os, re, sys, unicodedata, urllib.request
 from pathlib import Path
 import numpy as np
 from scipy.io import wavfile
@@ -47,6 +47,7 @@ def speakable(t):
     t = re.sub('["\u201c\u201d\u00ab\u00bb]', '', t)
     t = t.replace('(', ', ').replace(')', ', ').replace(';', ', ').replace(':', ', ')
     t = re.sub(r'[*_#~^|\\/<>=+@\[\]{}`]', ' ', t)
+    t = ''.join(ch if (ch.isalnum() or ch in " .,!?'\u200c\u200d" or unicodedata.category(ch).startswith('M')) else ' ' for ch in t)     # whatever else is left is silent
     t = re.sub(r'\s+', ' ', t)
     t = re.sub(r'\s+([,.!?])', r'\1', t)
     t = re.sub(r',(\s*,)+', ',', t)
@@ -98,6 +99,8 @@ def main():
     from kokoro_onnx import Kokoro
     P = Path(a.project); S = json.loads((P / 'script.json').read_text())
     voice = a.voice or S.get('voice', 'am_michael'); speed = a.speed or S.get('speed', 1.0)
+    (P / 'data').mkdir(exist_ok=True)
+    (P / 'data/spoken.txt').write_text('\n'.join(speakable(ln['text']) for ln in S['lines']), encoding='utf-8')      # exactly what the voice is given (open it if a symbol is still read out)
     k = Kokoro(str(KDIR / 'kokoro-v1.0.onnx'), str(KDIR / 'voices-v1.0.bin'))
     lang = 'en-gb' if voice.startswith('b') else 'en-us'
     say = lambda text: trim(np.asarray(k.create(speakable(text), voice=voice, speed=speed, lang=lang)[0], dtype=np.float64))
