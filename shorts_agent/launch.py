@@ -5,7 +5,6 @@ import datetime as dt
 import os
 
 from . import store, uploader
-from .config import PROJECTS_ROOT
 
 
 def pending() -> list[dict]:

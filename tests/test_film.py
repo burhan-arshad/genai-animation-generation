@@ -1,8 +1,6 @@
-import json
 import re
 from pathlib import Path
 
-import pytest
 
 from shorts_agent import filmboard as F
 from shorts_agent.director import Timing

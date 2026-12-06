@@ -30,7 +30,9 @@ DB = Path(__file__).resolve().parent.parent / "usage.db"
 SAFETY_MARGIN = 2
 LAST: dict = {}                      # model spec and finish reason of the latest successful call
 ALL_TASKS = ["research", "topics", "factcheck", "judge", "voice", "hook", "script", "storyboard", "storyboard_hard"]
-_client = None
+_client = None                       # kept for old callers; the real clients are in _clients (one per Gemini key)
+_clients: dict = {}
+_rot = {"n": 0}
 _cool: dict[str, float] = {}         # spec -> skip until (short rests, this process only)
 _bad: dict[str, float] = {}          # spec -> skip until (not configured, or a fatal error such as a bad key or unknown model)
 _warned: set[str] = set()            # things already reported in this process
@@ -198,8 +200,13 @@ def _env_limit(var: str, spec: str, default: int) -> int:
     return default
 
 
+def _keys_for(spec: str) -> int:
+    """A Gemini model has the free limit of EVERY Gemini key; the models of other providers have one key."""
+    return max(1, len(gemini_keys())) if _split(spec)[0] == "gemini" else 1
+
+
 def _daily_limit(spec: str) -> int:
-    return _env_limit("DAILY_LIMITS", spec, int(os.getenv("DEFAULT_DAILY_LIMIT", "20")))
+    return _env_limit("DAILY_LIMITS", spec, int(os.getenv("DEFAULT_DAILY_LIMIT", "20"))) * _keys_for(spec)
 
 
 def _token_limit(spec: str) -> int:
@@ -208,7 +215,7 @@ def _token_limit(spec: str) -> int:
 
 
 def _rpm_limit(spec: str) -> int:
-    return _env_limit("RPM_LIMITS", spec, int(os.getenv("DEFAULT_RPM_LIMIT", "5")))
+    return _env_limit("RPM_LIMITS", spec, int(os.getenv("DEFAULT_RPM_LIMIT", "5"))) * _keys_for(spec)
 
 
 def _unhealthy_until(spec: str) -> float:
@@ -274,15 +281,44 @@ def _http_options(types):
         return types.HttpOptions(timeout=ms)
 
 
-def _gemini(model: str, req: dict):
+def gemini_keys() -> list[str]:
+    """Every Gemini key that is set: GEMINI_API_KEY and GEMINI_API_KEY_2 ... _5 (keys of other Google projects each bring their own free limits)."""
+    out: list[str] = []
+    for name in ["GEMINI_API_KEY"] + [f"GEMINI_API_KEY_{i}" for i in range(2, 6)]:
+        v = (os.getenv(name) or "").strip()
+        if not is_placeholder(v) and v not in out:
+            out.append(v)
+    return out
+
+
+def rotated_keys() -> list[str]:
+    """The keys, starting with the next one in turn: the calls are spread over all keys and a key that is out of quota hands over to the next."""
+    ks = gemini_keys()
+    if not ks:
+        return []
+    n = _rot["n"] % len(ks)
+    _rot["n"] += 1
+    return ks[n:] + ks[:n]
+
+
+def reset_clients() -> None:
     global _client
+    _client = None
+    _clients.clear()
+
+
+def is_quota_error(e: Exception) -> bool:
+    code = getattr(e, "code", None) or getattr(e, "status_code", None)
+    t = f"{type(e).__name__} {e}"[:400]
+    return code == 429 or "429" in t or "RESOURCE_EXHAUSTED" in t or "quota" in t.lower()
+
+
+def _gemini(model: str, req: dict):
     from google import genai
     from google.genai import types
-    if _client is None:
-        key = os.getenv("GEMINI_API_KEY")
-        if is_placeholder(key):
-            raise Skip("GEMINI_API_KEY is not set")
-        _client = genai.Client(api_key=key, http_options=_http_options(types))
+    keys = rotated_keys()
+    if not keys:
+        raise Skip("GEMINI_API_KEY is not set")
     kw = {"tools": [types.Tool(google_search=types.GoogleSearch())]} if req["grounded"] else {}
     if req["schema"] is not None:
         cfg = types.GenerateContentConfig(system_instruction=req["system"], temperature=req["temperature"],
@@ -293,7 +329,19 @@ def _gemini(model: str, req: dict):
     contents = req["prompt"]
     if req["images"]:
         contents = [types.Part.from_bytes(data=b, mime_type="image/jpeg") for b in req["images"]] + [req["prompt"]]
-    resp = _client.models.generate_content(model=model, contents=contents, config=cfg)
+    resp = None
+    for n, key in enumerate(keys):
+        client = _clients.get(key)
+        if client is None:
+            client = _clients[key] = genai.Client(api_key=key, http_options=_http_options(types))
+        try:
+            resp = client.models.generate_content(model=model, contents=contents, config=cfg)
+            break
+        except Exception as e:
+            if n < len(keys) - 1 and is_quota_error(e):              # this key is out of quota: the next key takes the call
+                print(f"[llm] Gemini key {n + 1} of {len(keys)} is out of quota: trying the next one")
+                continue
+            raise
     um = getattr(resp, "usage_metadata", None)
     try:
         finish = str(resp.candidates[0].finish_reason)

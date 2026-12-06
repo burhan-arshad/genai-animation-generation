@@ -16,7 +16,6 @@ import httpx
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -26,7 +25,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from . import brand, lang, llm
-from .config import REPO, is_placeholder
+from .config import REPO
 from .speech_text import speakable
 
 RATE = 24000
@@ -80,7 +79,7 @@ def settings() -> dict:
 
 
 def wanted() -> bool:
-    return settings()["engine"] == "gemini" and not is_placeholder(os.getenv("GEMINI_API_KEY")) and (os.getenv("VOICE_ENGINE") or "gemini").lower() != "kokoro"
+    return settings()["engine"] == "gemini" and bool(llm.gemini_keys()) and (os.getenv("VOICE_ENGINE") or "gemini").lower() != "kokoro"
 
 
 # ───────────── the voice director ─────────────
@@ -214,8 +213,8 @@ def prompt_for(persona: str, direction: str, text: str, simple: bool = False, ta
 # ───────────── Gemini TTS ─────────────
 def tts_call(model: str, prompt: str, voice: str) -> bytes:
     """Gemini TTS via raw REST. Returns 16-bit mono PCM at 24 kHz."""
-    key = os.getenv("GEMINI_API_KEY")
-    if is_placeholder(key):
+    keys = llm.rotated_keys()
+    if not keys:
         raise llm.Skip("GEMINI_API_KEY is not set")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {
@@ -225,8 +224,13 @@ def tts_call(model: str, prompt: str, voice: str) -> bytes:
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
         },
     }
-    r = httpx.post(url, headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body,
-                   timeout=float(os.getenv("LLM_TIMEOUT_MS", "180000")) / 1000)
+    for n, key in enumerate(keys):
+        r = httpx.post(url, headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body,
+                       timeout=float(os.getenv("LLM_TIMEOUT_MS", "180000")) / 1000)
+        if r.status_code == 429 and n < len(keys) - 1:                 # this key is out of quota: the next key takes the call
+            print(f"[voice] Gemini key {n + 1} of {len(keys)} is out of quota: trying the next one")
+            continue
+        break
     if r.status_code != 200:
         raise llm.ProviderError(r.status_code, r.text[:600])      # real error body, not just the class name
     j = r.json()

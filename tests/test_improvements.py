@@ -203,3 +203,61 @@ def test_the_topic_with_the_strongest_picture_is_chosen(topic_env, monkeypatch, 
     monkeypatch.setattr(topics, "generate_structured", lambda *a, **k: topics.IdeaList(ideas=ideas))
     assert [i.topic for i in topics.suggest(1, "mysteries")] == ["Statue case (1917)"]
     assert [i.topic for i in topics.suggest(2, "mysteries")] == ["Statue case (1917)", "Photo case (1917)"]
+
+
+# ───────────── demand: what people read today ─────────────
+def test_the_daily_readers_of_the_article_are_averaged_and_asked_once(monkeypatch):
+    import httpx
+    from shorts_agent import demand
+    demand.CACHE.clear()
+    monkeypatch.delenv("TOPIC_DEMAND", raising=False)
+    asked = []
+
+    def get(url, headers=None, timeout=None):
+        asked.append((url, headers["User-Agent"]))
+        return httpx.Response(200, json={"items": [{"views": 100}, {"views": 300}, {"views": 200}]})
+
+    monkeypatch.setattr(demand.httpx, "get", get)
+    assert demand.pageviews("The Cardiff Giant") == 200 and demand.pageviews("The Cardiff Giant") == 200
+    assert len(asked) == 1 and "/per-article/en.wikipedia/all-access/user/The_Cardiff_Giant/daily/" in asked[0][0] and asked[0][1].startswith("shorts-agent/1.0")
+    monkeypatch.setattr(demand.httpx, "get", lambda *a, **k: httpx.Response(404, json={}))
+    assert demand.pageviews("No such article") == 0
+
+    def boom(*a, **k):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(demand.httpx, "get", boom)
+    assert demand.pageviews("Offline case") == 0
+    monkeypatch.setenv("TOPIC_DEMAND", "0")
+    assert demand.pageviews("The Cardiff Giant 2") == 0 and demand.score(3, 0) == 3 and demand.score(0, 99) == pytest.approx(4.0)
+
+
+def test_among_equal_pictures_the_topic_people_read_is_chosen(topic_env, monkeypatch, db):
+    from shorts_agent import demand
+    ideas = [idea("Quiet case (1917)"), idea("Famous case (1917)")]
+    views = {"Quiet case (1917)": 20, "Famous case (1917)": 4000}
+
+    def reject(i, cfg, block, used):
+        topics.VISUAL[i.topic] = 4
+        topics.DEMAND[i.topic] = views[i.topic]
+        return None
+
+    for fn in ("seed_candidates", "search_candidates", "feed_candidates"):
+        monkeypatch.setattr(topics, fn, lambda *a, **k: [])
+    monkeypatch.setattr(topics, "reject_reason", reject)
+    monkeypatch.setattr(topics, "generate_structured", lambda *a, **k: topics.IdeaList(ideas=ideas))
+    assert [i.topic for i in topics.suggest(1, "mysteries")] == ["Famous case (1917)"]
+    assert demand.score(4, 4000) > demand.score(4, 20)
+
+
+def test_the_article_of_the_research_is_the_one_whose_readers_are_counted(topic_env, monkeypatch):
+    from shorts_agent import demand
+    seen = []
+    monkeypatch.setattr(demand, "pageviews", lambda title, days=30: seen.append(title) or 777)
+    its = items("A famous photograph of the statue.")
+    its[0]["source"], its[0]["title"] = "Britannica", "Not this"
+    for k, it in enumerate(its[1:], 1):
+        it["source"], it["title"] = "Wikipedia", f"Cottingley Fairies {k}"
+    monkeypatch.setattr(topics, "wikipedia_facts", lambda t: its)
+    assert topics.reject_reason(idea("Cottingley (1917)"), CFG, BLOCK, []) is None
+    assert seen == ["Cottingley Fairies 1"] and topics.DEMAND["Cottingley (1917)"] == 777

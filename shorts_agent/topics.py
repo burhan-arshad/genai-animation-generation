@@ -10,7 +10,7 @@ import re
 
 from pydantic import BaseModel
 
-from . import niche, store, styles
+from . import demand, niche, store, styles
 from .llm import generate_structured
 from .retrieval import _http, web_evidence, wikipedia_facts
 from .topicgate import evidence_ok
@@ -18,6 +18,7 @@ from .topicgate import evidence_ok
 # Baseline that no niche file can weaken
 GLOBAL_BLOCK = re.compile(r"genocide|massacre|holocaust|terror|suicide|\brape|torture|child abuse|sexual", re.I)
 STOP = set("the a an of in on at to for and or with from by is was were that this its their how why what when who".split())
+DEMAND: dict[str, int] = {}          # topic -> daily readers of its Wikipedia article
 VISUAL: dict[str, int] = {}          # topic -> how many research paragraphs mention a picture or an object (the picks are ranked by it)
 
 
@@ -70,6 +71,8 @@ def reject_reason(i: Idea, cfg: dict, block: re.Pattern, used_tok: list[set[str]
         if hits < int(cfg.get("visual_matches", 2)):
             return "no famous picture or object in the research"
         VISUAL[i.topic] = hits
+    page = next((e.get("title") for e in items if str(e.get("source", "")).lower().startswith("wikipedia") and e.get("title")), "")
+    DEMAND[i.topic] = demand.pageviews(page)
     eb = cfg.get("evidence_block")
     if eb and sum(1 for e in items if re.search(eb, e["text"], re.I)) >= int(cfg.get("evidence_block_max", 2)):
         return "dark details in the research"
@@ -191,7 +194,7 @@ def suggest(n: int = 3, key: str | None = None) -> list[Idea]:
             used_tok.append(_tokens(i.topic))
         if len(ok) >= n + 2:                           # two spare: the best of them for a picture wins
             break
-    ok.sort(key=lambda i: -VISUAL.get(i.topic, 0))     # stable: equal pictures keep the order of the topic agent
+    ok.sort(key=lambda i: -demand.score(VISUAL.get(i.topic, 0), DEMAND.get(i.topic, 0)))     # pictures and readers; stable: equals keep the order of the topic agent
     return ok[:n]
 
 

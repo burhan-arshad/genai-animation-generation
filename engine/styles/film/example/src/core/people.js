@@ -69,8 +69,9 @@ function face(g, st, look, skin) {
   const mx = ox * 0.5, my = -111, talk = st.talk || 0;
   g.lineCap = 'round'; g.lineJoin = 'round';
   const open = (w, h) => { g.beginPath(); g.ellipse(mx, my + 2, w, h, 0, 0, TAU); g.fillStyle = lip; g.fill(); if (h > 5) { g.beginPath(); g.ellipse(mx, my + 2 + h * 0.45, w * 0.6, h * 0.4, 0, 0, TAU); g.fillStyle = '#D9645E'; g.fill(); } };
-  if (talk > 0.08 && m !== 'shock') {                              // a D-shaped mouth that opens and closes, with a smile at the corners
-    const w = 6 + talk * 3.5, h = 1 + talk * 6.5;
+  if (talk > 0.08 && m !== 'shock' && st.vis !== 'M') {            // a D-shaped mouth that opens and closes, with a smile at the corners; its shape follows the vowel: a = tall, o = round, e = wide and flat, m = closed
+    if (st.vis === 'O') { open(3.4 + talk * 2.2, 2 + talk * 5.5); return; }
+    const w = st.vis === 'E' ? 8.5 + talk * 3.2 : 6 + talk * 3.5, h = st.vis === 'E' ? 0.8 + talk * 3.2 : 1 + talk * (st.vis === 'A' ? 7.8 : 6.5);
     g.beginPath(); g.moveTo(mx - w, my - 0.5); g.quadraticCurveTo(mx, my - 2.4, mx + w, my - 0.5); g.quadraticCurveTo(mx, my + h * 2.3, mx - w, my - 0.5); g.closePath(); g.fillStyle = lip; g.fill();
     if (h > 3.2) { g.save(); g.clip(); ell(g, mx, my + h * 1.15, w * 0.62, h * 0.55, '#E06B66'); g.restore(); }
     return;
@@ -243,7 +244,7 @@ export function drawEmote(g, kind, age) {
   const k = eobPop(age / 0.28), out = 1 - Math.max(0, (age - 1.1) / 0.4), y = -196 - Math.min(age, 0.6) * 14;
   g.save(); g.globalAlpha = out; g.translate(34, y); g.scale(k, k);
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-  const word = (t, col, size = 46) => { g.font = `900 ${size}px Inter, sans-serif`; g.lineWidth = 9; g.strokeStyle = '#17203A'; g.strokeText(t, 0, 0); g.fillStyle = col; g.fillText(t, 0, 0); };
+  const word = (t, col, size = 46) => { g.font = `900 ${size}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`; g.lineWidth = 9; g.strokeStyle = '#17203A'; g.strokeText(t, 0, 0); g.fillStyle = col; g.fillText(t, 0, 0); };
   if (kind === '!') word('!', '#F26B5B', 56);
   else if (kind === '?') word('?', '#F4C542', 56);
   else if (kind === 'ha') word('HA', '#F4C542', 40);

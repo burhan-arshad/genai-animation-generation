@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 from . import brand, llm, niche, styles
 from .config import PROJECTS_ROOT, REPO, SKILL_DIR, SKILL_PY, is_placeholder
@@ -123,6 +122,14 @@ def check_config() -> None:
     add("ok" if os.getenv("SMTP_USER") and os.getenv("SMTP_APP_PASSWORD") else "warn", "e-mail alerts", "optional")
 
 
+def check_health() -> None:
+    from . import backup, health
+    gb = health.free_gb()
+    add("ok" if gb >= health.min_free_gb() else "warn", "disk space", f"{gb:.1f} GB free (the assistant stops below {health.min_free_gb():g} GB)")
+    last = backup.latest()
+    add("ok" if last else "warn", "backup", last.name if last else "none yet: python -m shorts_agent.backup (the assistant makes one every day)")
+
+
 def check_hardcoded_paths() -> None:
     bad = []
     for p in (REPO / "shorts_agent").glob("*.py"):
@@ -143,6 +150,7 @@ def main() -> int:
     check_config()
     check_llm(a.ping)
     check_hardcoded_paths()
+    check_health()
     tag = {"ok": "[ OK ]", "warn": "[WARN]", "fail": "[FAIL]"}
     for level, label, detail in RESULTS:
         print(f"{tag[level]} {label}" + (f": {detail}" if detail else ""))

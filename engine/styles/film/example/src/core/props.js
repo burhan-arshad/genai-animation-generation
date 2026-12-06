@@ -8,7 +8,7 @@ const WOOD = '#8C5A3A', WOOD_D = '#6B4526', WOOD_L = '#C98B2E', STONE = '#B9BCC4
 
 function sign(g, w, h, text, bg = CREAM, fg = '#2B1A10') {
   rr(g, -w / 2, -h, w, h, 10); g.fillStyle = bg; g.fill(); rr(g, -w / 2 + 6, -h + 6, w - 12, h - 12, 7); g.strokeStyle = fg; g.lineWidth = 3; g.stroke();
-  if (text) { g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; let fs = h * 0.5; g.font = `900 ${fs}px Inter, sans-serif`; while (g.measureText(text).width > w - 30 && fs > 12) { fs -= 3; g.font = `900 ${fs}px Inter, sans-serif`; } g.fillText(text, 0, -h / 2 + 2); }
+  if (text) { g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; let fs = h * 0.5; g.font = `900 ${fs}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`; while (g.measureText(text).width > w - 30 && fs > 12) { fs -= 3; g.font = `900 ${fs}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`; } g.fillText(text, 0, -h / 2 + 2); }
 }
 function windowPane(g, x, y, w, h, lit) { rr(g, x, y, w, h, 4); g.fillStyle = lit ? '#FFE9A8' : '#7FB6D6'; g.fill(); g.strokeStyle = shade(WOOD, 0.7); g.lineWidth = 4; g.stroke(); g.beginPath(); g.moveTo(x + w / 2, y); g.lineTo(x + w / 2, y + h); g.moveTo(x, y + h / 2); g.lineTo(x + w, y + h / 2); g.stroke(); }
 function flame(g, x, y, s, t, k = 0) { const w = Math.sin(t * 9 + k) * 0.12; g.save(); g.translate(x, y); g.scale(s * (1 + w), s * (1 + Math.cos(t * 7 + k) * 0.1)); g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(-26, -34, -8, -86); g.quadraticCurveTo(0, -56, 18, -64); g.quadraticCurveTo(34, -30, 0, 0); g.fillStyle = '#F26B5B'; g.fill(); g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(-13, -18, -3, -44); g.quadraticCurveTo(2, -28, 11, -32); g.quadraticCurveTo(16, -12, 0, 0); g.fillStyle = GOLD; g.fill(); g.restore(); }
@@ -39,7 +39,7 @@ export const P = {
   openbook(g, o) { poly(g, [[-110, -10], [0, 0], [0, -120], [-110, -130]], CREAM); poly(g, [[110, -10], [0, 0], [0, -120], [110, -130]], shade(CREAM, 0.94)); g.strokeStyle = '#C9B58A'; g.lineWidth = 3; for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(-96, -30 - i * 24); g.lineTo(-14, -22 - i * 24); g.moveTo(14, -22 - i * 24); g.lineTo(96, -30 - i * 24); g.stroke(); } },
   scroll(g, o) { rr(g, -80, -110, 160, 110, 10); g.fillStyle = CREAM; g.fill(); ell(g, -80, -55, 14, 55, shade(CREAM, 0.85)); ell(g, 80, -55, 14, 55, shade(CREAM, 0.85)); g.strokeStyle = '#8C5A3A'; g.lineWidth = 3; for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(-56, -85 + i * 22); g.lineTo(56, -85 + i * 22); g.stroke(); } },
   letter(g, o) { rr(g, -80, -110, 160, 110, 6); g.fillStyle = CREAM; g.fill(); poly(g, [[-80, -110], [0, -50], [80, -110]], shade(CREAM, 0.88)); circ(g, 0, -56, 12, '#C8283A'); },
-  coin(g, o) { circ(g, 0, -50, 50, GOLD); g.beginPath(); g.arc(0, -50, 38, 0, TAU); g.strokeStyle = WOOD_L; g.lineWidth = 4; g.stroke(); g.fillStyle = WOOD; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 36px Inter, sans-serif'; g.fillText(o.text || '$', 0, -48); },
+  coin(g, o) { circ(g, 0, -50, 50, GOLD); g.beginPath(); g.arc(0, -50, 38, 0, TAU); g.strokeStyle = WOOD_L; g.lineWidth = 4; g.stroke(); g.fillStyle = WOOD; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 36px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif'; g.fillText(o.text || '$', 0, -48); },
   coins(g, o) { for (let i = 0; i < 5; i++) { ell(g, (i % 2) * 6, -10 - i * 14, 46, 14, WOOD_L); ell(g, (i % 2) * 6, -16 - i * 14, 46, 14, GOLD); } },
   key(g, o) { circ(g, 0, -86, 30, GOLD); circ(g, 0, -86, 14, 'rgba(0,0,0,0.0)'); g.fillStyle = GOLD; g.fillRect(-7, -60, 14, 60); g.fillRect(0, -26, 24, 10); g.fillRect(0, -44, 18, 10); g.globalCompositeOperation = 'destination-out'; circ(g, 0, -86, 12, '#000'); g.globalCompositeOperation = 'source-over'; },
   bell(g, o) { g.beginPath(); g.moveTo(-60, -10); g.quadraticCurveTo(-60, -110, 0, -120); g.quadraticCurveTo(60, -110, 60, -10); g.closePath(); g.fillStyle = GOLD; g.fill(); circ(g, 0, -4, 12, WOOD_L); },
@@ -54,7 +54,7 @@ export const P = {
   telescope(g, o) { limb(g, [[-30, -6], [0, -90], [30, -6]], WOOD_D, 9); g.save(); g.translate(0, -96); g.rotate(-0.55); rr(g, -150, -18, 300, 36, 8); g.fillStyle = WOOD_L; g.fill(); rr(g, 100, -24, 60, 48, 6); g.fillStyle = '#6B7280'; g.fill(); g.restore(); },
   podium(g, o) { poly(g, [[-90, 0], [90, 0], [78, -180], [-78, -180]], o.c || WOOD); rr(g, -104, -196, 208, 22, 5); g.fillStyle = shade(o.c || WOOD, 1.2); g.fill(); },
   flag(g, o) { const c = o.c || RED, t = o.t || 0; limb(g, [[0, 0], [0, -420]], '#8C8F99', 8); g.beginPath(); g.moveTo(4, -410); for (let i = 0; i <= 20; i++) g.lineTo(4 + i * 10, -410 + Math.sin(i * 0.5 + t * 4) * 6 * (i / 20)); for (let i = 20; i >= 0; i--) g.lineTo(4 + i * 10, -310 + Math.sin(i * 0.5 + t * 4) * 6 * (i / 20)); g.closePath(); g.fillStyle = c; g.fill(); },
-  ticket(g, o) { rr(g, -90, -90, 180, 90, 8); g.fillStyle = GOLD; g.fill(); circ(g, -90, -45, 12, 'rgba(0,0,0,0)'); g.fillStyle = WOOD; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 34px Inter, sans-serif'; g.fillText(o.text || 'ADMIT', 0, -44); },
+  ticket(g, o) { rr(g, -90, -90, 180, 90, 8); g.fillStyle = GOLD; g.fill(); circ(g, -90, -45, 12, 'rgba(0,0,0,0)'); g.fillStyle = WOOD; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 34px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif'; g.fillText(o.text || 'ADMIT', 0, -44); },
   // ---- stone and the ground ----
   stone_block(g, o) { poly(g, [[-150, 0], [150, 0], [130, -140], [-110, -150]], STONE); poly(g, [[-110, -150], [130, -140], [90, -190], [-70, -196]], shade(STONE, 1.15)); poly(g, [[130, -140], [150, 0], [180, -40], [160, -150]], STONE_D); },
   stone_giant(g, o) { // a huge stone man lying on his back: head on the left, feet (toes up) on the right
@@ -107,7 +107,7 @@ export function drawBlueprint(g, bp, o = {}) {
     else if (p.shape === 'ellipse') { g.beginPath(); g.ellipse(0, 0, p.w / 2, p.h / 2, 0, 0, TAU); g.fillStyle = col; g.fill(); }
     else if (p.shape === 'poly' && (p.pts || []).length >= 3) { g.beginPath(); p.pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fillStyle = col; g.fill(); }
     else if (p.shape === 'line' && (p.pts || []).length >= 2) { g.beginPath(); p.pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.strokeStyle = col; g.lineWidth = p.w || 2; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(); }
-    else if (p.shape === 'text') { g.scale(1, -1); g.fillStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `900 ${p.h || 12}px Inter, sans-serif`; g.fillText(String(p.text || '').slice(0, 24), 0, 0); }
+    else if (p.shape === 'text') { g.scale(1, -1); g.fillStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `900 ${p.h || 12}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`; g.fillText(String(p.text || '').slice(0, 24), 0, 0); }
     g.restore();
   }
   g.restore();

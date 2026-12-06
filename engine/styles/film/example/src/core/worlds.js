@@ -4,7 +4,7 @@ import { WIDE,TAU, clamp, lerp, shade, mix, alpha, rnd, circ, ell, poly, rr, vgr
 import { drawProp } from './props.js';
 
 export const WW = 2400, WH = 1920;
-export const KINDS = ['field', 'street', 'room', 'study', 'city', 'sea', 'desert', 'mountain', 'map', 'card'];
+export const KINDS = ['field', 'street', 'room', 'study', 'city', 'sea', 'desert', 'mountain', 'forest', 'graveyard', 'map', 'card'];
 export const TIMES = ['day', 'dusk', 'night', 'dawn', 'sepia', 'storm'];
 
 const PAL = {
@@ -91,6 +91,46 @@ function studyDetail(groundY) {
   } };
 }
 const INKC = '#2A2036';
+// a band of trees as one flat colour (several bands at different depths make a forest); pines or round crowns
+function treeBand(p, base, col, seed, h, round = false) {
+  return { p, draw(g, t) {
+    for (let i = 0; i < 26; i++) {
+      const x = -500 + i * 170 + rnd(i * 3 + seed) * 90, hh = h * (0.7 + rnd(i * 5 + seed) * 0.7), w = hh * 0.34;
+      g.fillStyle = col; g.fillRect(x - w * 0.09, base - hh * 0.3, w * 0.18, hh * 0.3 + 40);
+      if (round) { g.beginPath(); g.ellipse(x, base - hh * 0.62, w * 0.85, hh * 0.42, 0, 0, TAU); g.fill(); g.beginPath(); g.ellipse(x - w * 0.45, base - hh * 0.46, w * 0.55, hh * 0.28, 0, 0, TAU); g.fill(); }
+      else for (let k = 0; k < 4; k++) { const y = base - hh * (0.28 + k * 0.2), ww = w * (1 - k * 0.2) * (1 + Math.sin(t * 0.6 + i) * 0.01); poly(g, [[x - ww, y], [x, y - hh * 0.34], [x + ww, y]], col); }
+    }
+  } };
+}
+// mist that drifts along the ground (in the set itself, so every shot of a forest or a graveyard has it)
+function mistLayer(pal, groundY, strength) {
+  return { p: 0.9, draw(g, t) {
+    for (let i = 0; i < 8; i++) {
+      const wr = WW + 1600, x = ((rnd(i + 40) * wr + t * (6 + rnd(i + 43) * 10)) % wr) - 800, y = groundY - 40 + rnd(i + 41) * 120, rx = 360 + rnd(i + 42) * 380, ry = 60 + rnd(i + 44) * 60;
+      g.save(); g.translate(x, y); g.scale(1, ry / rx); const gr = g.createRadialGradient(0, 0, 0, 0, 0, rx); gr.addColorStop(0, `rgba(215,222,240,${0.3 * strength})`); gr.addColorStop(1, 'rgba(215,222,240,0)'); g.fillStyle = gr; g.fillRect(-rx, -rx, rx * 2, rx * 2); g.restore();
+    }
+  } };
+}
+// a graveyard: stones of three kinds in rows, an iron fence, a bare tree
+function graves(pal, groundY, time) {
+  const dark = pal === PAL.night ? 0.5 : pal === PAL.dusk ? 0.75 : 0.95, stone = shade('#8E93A6', dark), line = shade('#2A2A3A', dark);
+  return { p: 0.75, draw(g, t) {
+    g.strokeStyle = line; g.lineWidth = 5;
+    for (let x = -600; x < WW + 600; x += 38) { g.beginPath(); g.moveTo(x, groundY - 150); g.lineTo(x, groundY - 262); g.stroke(); poly(g, [[x - 5, groundY - 262], [x, groundY - 280], [x + 5, groundY - 262]], line); }
+    g.beginPath(); g.moveTo(-600, groundY - 230); g.lineTo(WW + 600, groundY - 230); g.moveTo(-600, groundY - 175); g.lineTo(WW + 600, groundY - 175); g.stroke();
+    for (let i = 0; i < 16; i++) {
+      const x = -400 + i * 260 + rnd(i * 7) * 120, y = groundY - 60 + rnd(i * 3) * 30, k = i % 3, s = 1.25 + rnd(i * 5) * 0.55;
+      g.save(); g.translate(x, y); g.scale(s, s); g.fillStyle = stone;
+      if (k === 0) { rr(g, -34, -110, 68, 110, 6); g.fill(); g.beginPath(); g.ellipse(0, -110, 34, 30, 0, Math.PI, 0); g.fill(); }
+      else if (k === 1) { g.fillRect(-9, -150, 18, 150); g.fillRect(-36, -112, 72, 16); }
+      else { poly(g, [[-26, 0], [-18, -140], [0, -170], [18, -140], [26, 0]], stone); g.fillStyle = shade('#6A6F82', dark); g.fillRect(-32, -10, 64, 12); }
+      g.restore();
+    }
+    g.strokeStyle = shade('#1E1B2A', dark); g.lineCap = 'round';                                // the bare tree
+    const bx = 820, by = groundY - 70, br = (x0, y0, a, len, w, d) => { const x1 = x0 + Math.cos(a) * len, y1 = y0 - Math.sin(a) * len; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); if (d > 0) { br(x1, y1, a + 0.5 + Math.sin(t * 0.4 + d) * 0.015, len * 0.72, w * 0.68, d - 1); br(x1, y1, a - 0.45, len * 0.7, w * 0.66, d - 1); } };
+    br(bx, by, Math.PI / 2 + 0.05, 230, 26, 5);
+  } };
+}
 // the room: a clock on the wall, a rug under the actors, a plant in the corner
 function roomExtras(pal, groundY) {
   const floorY = groundY - 130, dark = pal === PAL.night ? 0.55 : pal === PAL.dusk ? 0.8 : 1;
@@ -127,6 +167,8 @@ function foregroundLow(kind, pal, groundY) {
       if (kind === 'street' || kind === 'city') { if (i % 2) { g.fillRect(-60, -150, 120, 150); g.fillRect(-72, -164, 144, 18); } else { g.fillRect(-52, -170, 104, 170); g.beginPath(); g.ellipse(0, -170, 52, 14, 0, 0, TAU); g.fill(); g.fillRect(-56, -110, 112, 10); } }
       else if (kind === 'desert') { if (i % 2) { g.beginPath(); g.ellipse(0, -30, 90, 34, 0, 0, TAU); g.fill(); g.beginPath(); g.ellipse(70, -12, 50, 20, 0, 0, TAU); g.fill(); } else { rr(g, -22, -250, 44, 250, 22); g.fill(); rr(g, -86, -170, 28, 90, 14); g.fill(); rr(g, -86, -100, 80, 26, 13); g.fill(); rr(g, 58, -210, 28, 100, 14); g.fill(); rr(g, 6, -120, 80, 26, 13); g.fill(); } }
       else if (kind === 'sea') { rr(g, -22, -160, 44, 160, 10); g.fill(); g.beginPath(); g.ellipse(0, -160, 30, 12, 0, 0, TAU); g.fill(); g.strokeStyle = col; g.lineWidth = 14; g.lineCap = 'round'; g.beginPath(); g.moveTo(-22, -110); g.quadraticCurveTo(-120, -70, -150, -10); g.stroke(); }
+      else if (kind === 'forest') { for (let k = -3; k <= 3; k++) { g.save(); g.rotate(k * 0.3 + Math.sin(t * 1.1 + k + i) * 0.03); g.beginPath(); g.ellipse(0, -130, 22, 130, 0, 0, TAU); g.fill(); g.restore(); } }
+      else if (kind === 'graveyard') { if (i % 2) { g.fillRect(-9, -190, 18, 190); g.fillRect(-40, -150, 80, 16); } else { rr(g, -38, -150, 76, 150, 8); g.fill(); g.beginPath(); g.ellipse(0, -150, 38, 34, 0, Math.PI, 0); g.fill(); } }
       else if (kind === 'room') { for (let k = -3; k <= 3; k++) { g.save(); g.rotate(k * 0.28 + Math.sin(t * 1.2 + k) * 0.03); g.beginPath(); g.ellipse(0, -120, 24, 120, 0, 0, TAU); g.fill(); g.restore(); } }
       g.restore();
     });
@@ -272,11 +314,15 @@ export function makeSet(def) {
   if (kind === 'city') { add(skyline(0.25, groundY - 380, shade(pal.far, 1.0), 12, false, false, false)); add(skyline(0.5, groundY - 200, shade(pal.mid, 0.9), 33, true, time !== 'day', true)); add(skyline(0.8, groundY - 120, shade(pal.near, 0.85), 61, true, time !== 'day', true)); add(groundLayer(pal, groundY, 'stone')); }
   if (kind === 'desert') { add(hillLayer(0.3, groundY - 340, 80, 0.0028, 2, '#E8B77A')); add(hillLayer(0.55, groundY - 220, 70, 0.004, 5, '#D9A15F')); add(groundLayer(pal, groundY, 'sand')); }
   if (kind === 'mountain') { add({ p: 0.3, draw(g, t) { for (let i = 0; i < 6; i++) { const x = -300 + i * 520, h = 520 + rnd(i) * 300; poly(g, [[x - 360, groundY - 160], [x, groundY - 160 - h], [x + 360, groundY - 160]], pal.far); poly(g, [[x - 90, groundY - 160 - h + 230], [x, groundY - 160 - h], [x + 90, groundY - 160 - h + 230], [x + 36, groundY - 160 - h + 190], [x, groundY - 160 - h + 250], [x - 40, groundY - 160 - h + 196]], '#F4F1E8'); } } }); add(hillLayer(0.55, groundY - 250, 60, 0.004, 4, pal.mid, true)); add(groundLayer(pal, groundY, 'grass')); }
+  if (kind === 'forest') { add(treeBand(0.3, groundY - 330, shade(pal.far, 0.85), 11, 430)); add(treeBand(0.5, groundY - 215, shade(pal.mid, 0.74), 21, 380, true)); add(groundLayer(pal, groundY, 'grass')); add(treeBand(0.82, groundY - 110, shade(pal.near, 0.55), 31, 520));
+    add(mistLayer(pal, groundY, time === 'night' ? 1 : 0.8)); }
+  if (kind === 'graveyard') { add(hillLayer(0.3, groundY - 420, 60, 0.0035, 4, shade(pal.far, 0.8))); add(graves(pal, groundY, time)); add(groundLayer(pal, groundY, 'grass')); add(mistLayer(pal, groundY, 1)); }
   if (kind === 'sea') { const s = seaLayers(pal, groundY, def); add(s.water); if (s.deck) add(s.deck); add(dressLayer(def, groundY)); add(farShip(pal, groundY)); add(s.front); add(foregroundLow('sea', pal, groundY)); return { kind, time, groundY, layers: L, light: pal.light }; }
   if (kind === 'street' && time !== 'day') add(glowLayer(pal, time, groundY, 'street'));
   add(dressLayer(def, groundY));
   if (kind === 'field' || kind === 'mountain') add(foregroundGrass(pal, groundY));
-  if (['street', 'city', 'desert'].includes(kind)) add(foregroundLow(kind, pal, groundY));
+  if (['street', 'city', 'desert', 'forest', 'graveyard'].includes(kind)) add(foregroundLow(kind, pal, groundY));
+  if (kind === 'forest' || kind === 'graveyard') add(foregroundGrass(pal, groundY));
   return { kind, time, groundY, layers: L, light: pal.light };
 }
 

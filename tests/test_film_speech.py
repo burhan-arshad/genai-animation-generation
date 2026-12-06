@@ -36,3 +36,11 @@ def test_a_stressed_word_gives_a_nod_and_a_gesture_that_fade(tmp_path):
 
 def test_without_word_timing_there_is_no_speech(tmp_path):
     assert run(tmp_path, [], [1.0]) == [None]
+
+
+def test_the_mouth_shape_follows_the_vowel_of_the_word(tmp_path):
+    words = [{"w": "cigar", "line": 0, "s": 3.0, "e": 3.6}, {"w": "moon", "line": 0, "s": 4.0, "e": 4.5}]
+    first, second, start_m, later_m, gap = run(tmp_path, words, [3.1, 3.5, 4.02, 4.3, 3.8])
+    assert first["vis"] == "E" and second["vis"] == "A"                       # c-i-gar: wide and flat, then wide open
+    assert start_m["vis"] == "M" and later_m["vis"] == "O"                    # m: lips closed, then the round oo
+    assert gap["vis"] == ""

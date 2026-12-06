@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt ruff
+      - run: ruff check shorts_agent tests
+      - run: pytest -q
+  visual:
+    # draws frames of the film engine without a browser and compares them with tools/visual/golden.
+    # The text is drawn with the fonts of the machine, so this step does not fail the build (look at its output when it is red).
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cd tools/visual && npm install && node render.mjs

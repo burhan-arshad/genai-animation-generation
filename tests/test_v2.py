@@ -1,7 +1,5 @@
-import datetime as dt
 
 from shorts_agent import director as D
-from shorts_agent import launch
 from shorts_agent import topicgate as G
 from tests.test_director import five, mk_timing, story
 
@@ -39,4 +37,5 @@ def test_static_characters_are_a_problem_only_when_asked():
         [("wide", "push_in"), ("medium", "crane_down"), ("full", "truck_left"), ("wide", "orbit_left"), ("medium", "handheld")])]
     _, problems, _ = D.build(story(shots), mk_timing(), 1914, "none", need_acting=True)
     assert any("static" in p for p in problems)
+
 

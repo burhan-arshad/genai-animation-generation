@@ -1,4 +1,3 @@
-import datetime as dt
 import json
 
 from shorts_agent.factcheck_agent import quote_ok
@@ -61,4 +60,5 @@ def test_metadata_falls_back_for_an_unknown_niche(tmp_path):
     (tmp_path / "script.json").write_text(json.dumps(
         {"title": "The Post-it note", "sources": ["x: http://e"], "lines": [{"text": "Hook line.", "caps": "*Hook"}]}))
     assert "#shorts" in build_metadata(tmp_path, "no-such-niche")["description"]
+
 

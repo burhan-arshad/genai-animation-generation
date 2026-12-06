@@ -32,10 +32,11 @@ def test_a_dancing_line_makes_everybody_dance_with_free_arms():
     assert people and all(a["legs"] == "dance" and a["mood"] == "dizzy" and a["arms"] == "down" and a["x0"] == a["x1"] for a in people)
 
 
-def test_a_running_line_makes_one_person_run_across_the_picture():
-    shots = series.scene_shots(card(), [0], 0, "street", "cut", 0, ["He ran from the house."])
-    runner = shots[0]["actors"][0]
-    assert runner["legs"] == "run" and abs(runner["x1"] - runner["x0"]) >= 12 and runner["face"] == ("r" if runner["x1"] > runner["x0"] else "l")
+def test_a_running_line_makes_everybody_run_the_same_way():
+    shots = series.scene_shots(card(), [0], 0, "street", "cut", 0, ["The crowd fled the city."])
+    runners = shots[0]["actors"]
+    assert len(runners) == 2 and all(a["legs"] == "run" and abs(a["x1"] - a["x0"]) >= 12 and a["arms"] == "down" for a in runners)
+    assert len({a["x1"] > a["x0"] for a in runners}) == 1 and all(a["face"] == ("r" if a["x1"] > a["x0"] else "l") for a in runners)
 
 
 def test_without_a_cue_the_old_staging_is_kept():

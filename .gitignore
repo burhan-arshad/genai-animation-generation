@@ -1,18 +1,27 @@
-# secrets and local state: never commit these
+# secrets: never commit these
 .env
 client_secret.json
 token.json
-*.db
-daily.lock
-logs/
-# python
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-# generated
-brand/assets/*.wav
+autopilot.json
+*.pem
 
-engine/**/node_modules/
-engine/**/review/
-engine/**/renders/
+# data and outputs
+*.db
+*.sqlite
+projects/
+logs/
+review/
+backups/
+*.mp4
+*.wav
+*.mp3
+
+# models, caches, environments
+*.onnx
+voices-*.bin
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+.venv/
+venv/

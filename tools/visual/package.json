@@ -1,0 +1,9 @@
+{
+  "name": "visual-check",
+  "private": true,
+  "type": "module",
+  "description": "Draws a few frames of the film engine without a browser and compares them with the saved ones (golden/).",
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.100"
+  }
+}

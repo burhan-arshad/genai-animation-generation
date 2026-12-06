@@ -94,9 +94,7 @@ def _advance(job: dict) -> str:
         store.set_job(job["id"], fact_status=verify_project(project))
         return "verified"
     if s == "verified":
-        from . import lang, translate
-        if lang.code() != "en" and (job.get("kind") or "") == "episode":
-            raise Drop("series episodes are English only for now: set the video language to English (Brand tab)")
+        from . import translate
         translate.translate_project(project)                 # Urdu / Hindi channel: the verified script is translated before the voice
         run_pipeline(project, "final", only=["voice", "words"])
         return "timed"

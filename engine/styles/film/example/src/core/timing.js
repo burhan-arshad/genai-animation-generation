@@ -30,13 +30,14 @@ const weightOf = (w) => { const n = String(w).replace(/[^A-Za-z]/g, '').length; 
  *   open   0..1  how far the mouth is open: it opens once per syllable inside a word and closes in the gaps between words
  *   accent 0..~1.8 a short impulse on the first moments of a stressed word (head nod, eyebrows)
  *   energy 0..1  a slow build-up of recent stress: the arms gesture while it is high and settle when it fades
+ *   vis    'A'|'O'|'E'|'M'  the shape of the mouth: wide open (a), round (o, u), wide and flat (e, i), closed (m, b, p at the start of a word)
  *   mix    0..1  which hand leads the gestures: 1 right, 0 left, it drifts slowly from one to the other (no sudden swap)
  */
 export function speech(t) {
   const W = T.words; if (!W || !W.length) return null;
   let lo = 0, hi = W.length - 1, i = -1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (W[m].s <= t) { i = m; lo = m + 1; } else hi = m - 1; }
-  let open = 0, accent = 0, energy = 0;
+  let open = 0, accent = 0, energy = 0, vis = '';
   for (let k = i; k >= 0 && k > i - 7; k--) {
     const w = W[k], age = t - w.s; if (age > 1.8) break;
     const wt = weightOf(w.w);
@@ -48,7 +49,9 @@ export function speech(t) {
     if (t <= end) {
       const d = Math.max(0.1, w.e - w.s), p = (t - w.s) / d, n = syllables(w.w);
       open = (0.3 + 0.7 * Math.abs(Math.sin(Math.PI * n * p))) * Math.min(1, (t - w.s) / 0.04) * Math.min(1, (end - t) / 0.06);
+      const lw = String(w.w).toLowerCase().replace(/[^a-z]/g, ''), vg = lw.match(/[aeiouy]+/g) || ['a'], v0 = vg[Math.min(vg.length - 1, Math.floor(p * vg.length))][0];
+      vis = p < 0.18 && /^[mbp]/.test(lw) ? 'M' : v0 === 'a' ? 'A' : v0 === 'o' || v0 === 'u' ? 'O' : 'E';
     }
   }
-  return { open: Math.max(0, Math.min(1, open)), accent: Math.min(1.8, accent), energy: Math.min(1, energy * 0.5), mix: i >= 0 ? 0.5 + 0.5 * Math.cos(Math.PI * i / 5) : 1 };
+  return { vis, open: Math.max(0, Math.min(1, open)), accent: Math.min(1.8, accent), energy: Math.min(1, energy * 0.5), mix: i >= 0 ? 0.5 + 0.5 * Math.cos(Math.PI * i / 5) : 1 };
 }

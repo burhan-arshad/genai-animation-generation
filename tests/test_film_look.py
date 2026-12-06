@@ -66,3 +66,21 @@ def test_the_same_line_up_in_shot_after_shot_is_staged_again():
 def test_a_custom_object_is_drawn_from_a_recipe():
     text = (REPO / "shorts_agent" / "filmboard.py").read_text(encoding="utf-8")
     assert "HOW TO DRAW ONE" in text and "a shoe = a poly sole" in text
+
+
+def test_there_are_new_objects_a_forest_and_a_graveyard():
+    from shorts_agent import filmboard as F
+    for n in ("skull", "newspaper", "radio", "phone", "camera", "gravestone", "footprints", "hat", "mask", "diary", "pocketwatch", "microscope"):
+        assert n in F.EXTRA_PROPS and F.canon(n) == n
+    assert F.canon("telephone") == "phone" and F.canon("top hat") == "hat" and F.canon("tombstone") == "gravestone" and F.canon("newspaper") == "newspaper"
+    for n in ("skull", "camera", "pocketwatch", "microscope"):                     # drawn inside the 100 unit box of the engine
+        assert F._top(F.EXTRA_PROPS[n]["parts"]) <= 100
+    assert "forest" in F.SET_KINDS and "graveyard" in F.SET_KINDS
+    w = (CORE / "worlds.js").read_text(encoding="utf-8")
+    assert "'forest', 'graveyard'" in w and "function treeBand(" in w and "function graves(" in w and "function mistLayer(" in w
+
+
+def test_the_mouth_has_shapes_for_the_vowels():
+    assert "vis: sp ? sp.vis : ''" in (CORE / "film.js").read_text(encoding="utf-8")
+    p = (CORE / "people.js").read_text(encoding="utf-8")
+    assert "st.vis === 'O'" in p and "st.vis !== 'M'" in p

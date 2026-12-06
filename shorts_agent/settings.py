@@ -16,6 +16,8 @@ FIELDS = [
     ("NICHE", "Niche", "hidden", "", "hidden"),
     # every key the program uses (group "keys"): one place, a Test button each. A provider's URL is filled in by itself when its key is saved.
     ("GEMINI_API_KEY", "Gemini API key", "secret", "Free key: aistudio.google.com/apikey. The AI model (backup), the voice and the vision check", "keys"),
+    ("GEMINI_API_KEY_2", "Gemini API key 2 (optional)", "secret", "A key from ANOTHER Google project (aistudio.google.com/apikey, 'Create API key in new project'): when the first is out of quota the next takes over, and the daily limits add up", "keys"),
+    ("GEMINI_API_KEY_3", "Gemini API key 3 (optional)", "secret", "A third project: the same", "keys"),
     ("PROVIDER_GROQ_KEY", "Groq API key", "secret", "Free key: console.groq.com/keys. Writes, researches and checks (models written groq:...)", "keys"),
     ("PROVIDER_GROQ2_KEY", "Groq API key 2 (optional)", "secret", "A key from a second Groq account doubles the free limits (models written groq2:...)", "keys"),
     ("PROVIDER_OPENROUTER_KEY", "OpenRouter API key", "secret", "Free key: openrouter.ai/keys (models written openrouter:...)", "keys"),
@@ -44,7 +46,7 @@ FIELDS = [
 ] + [(f"GEMINI_MODEL_{c}", f"Models for {c.lower().replace('_', ' ')}", "text", "Comma separated, tried in order", "adv") for c in CHAINS]
 
 # what the Test button of a key pings: an AI provider (a model of that provider from your model lists) or Tavily
-TESTS = {"GEMINI_API_KEY": "gemini", "PROVIDER_GROQ_KEY": "groq", "PROVIDER_GROQ2_KEY": "groq2", "PROVIDER_OPENROUTER_KEY": "openrouter",
+TESTS = {"GEMINI_API_KEY": "gemini", "GEMINI_API_KEY_2": "gemini", "GEMINI_API_KEY_3": "gemini", "PROVIDER_GROQ_KEY": "groq", "PROVIDER_GROQ2_KEY": "groq2", "PROVIDER_OPENROUTER_KEY": "openrouter",
          "PROVIDER_CLOUDFLARE_KEY": "cloudflare", "TAVILY_API_KEY": "tavily"}
 PROVIDER_URLS = {"GROQ": "https://api.groq.com/openai/v1", "GROQ2": "https://api.groq.com/openai/v1",
                  "OPENROUTER": "https://openrouter.ai/api/v1"}
@@ -220,7 +222,7 @@ def test_key(target: str) -> tuple[bool, str]:
         return r.status_code == 200, "works" if r.status_code == 200 else f"HTTP {r.status_code}: {r.text[:120]}"
     from . import llm
     if target == "gemini":
-        llm._client = None                                      # a new key must be picked up
+        llm.reset_clients()                                     # a new key must be picked up
     specs: list[str] = []
     for t in llm.ALL_TASKS:
         try:

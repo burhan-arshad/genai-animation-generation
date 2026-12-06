@@ -143,7 +143,7 @@ export function createFilm({ story, hero, makeCanvas }) {
     const idle = ph, sway = Math.sin(t * 1.25 + idle) * 1.6, talkBob = f.talking ? (sp ? sp.accent * 2.4 : Math.abs(Math.sin(t * 8 + idle)) * 2.2) : 0;
     const st = { mood: f.mood, armL, armR, legs: a.legs === 'dance' ? 'dance' : f.moving ? (a.legs === 'run' ? 'run' : 'walk') : (a.legs || 'stand'), phase: t * (a.legs === 'dance' ? 7.5 : a.legs === 'run' && f.moving ? 13 : 9) + (a.legs === 'dance' ? ph : 0), lean: f.lean + (a.legs === 'dance' ? Math.sin(t * 3.75 + ph) * 6 : f.moving ? 0 : Math.sin(t * 0.8 + idle) * 0.8), accent: sp ? sp.accent : rs ? rs.accent * 0.6 : 0,
       headTilt: sway + (rs ? Math.sin(t * 1.1 + ph) * rs.energy * 2.4 : 0) + (f.talking ? (sp ? Math.sin(t * 2.2) * 1.1 + sp.accent * 1.6 * Math.sin(t * 1.3 + idle) : Math.sin(t * 3.1) * 2) : 0), headDy: -(talkBob + (rs ? rs.accent * 1.6 : 0)), t, blink: ((t + (a.who.length * 0.37)) % 3.3) < 0.13 ? 1 : 0,
-      talk: f.talking ? (sp ? sp.open : 0.35 + 0.65 * Math.abs(Math.sin(t * 16 + a.who.length))) : 0, look: gaze(a, t, idle),
+      talk: f.talking ? (sp ? sp.open : 0.35 + 0.65 * Math.abs(Math.sin(t * 16 + a.who.length))) : 0, vis: sp ? sp.vis : '', look: gaze(a, t, idle),
       onHand: (side, hx, hy) => { const nm = held[side]; if (!nm) return; g.save(); g.translate(hx, hy); if (f.face === 'l') g.scale(-1, 1); g.scale((a.held_s || 0.55) / U * (f.face === 'l' ? 1 : 1), (a.held_s || 0.55) / U); drawProp(g, nm, { t, text: a.held_text }, custom); g.restore(); } };
     st.armL = typeof st.armL === 'object' ? st.armL : ARMS.down; st.armR = typeof st.armR === 'object' ? st.armR : ARMS.down;
     drawPerson(g, look, st);
@@ -185,7 +185,7 @@ export function createFilm({ story, hero, makeCanvas }) {
     if (nm && !/^(1[0-9]{3}|20[0-9]{2})$/.test(nm[2]) && parseInt(nm[2].replace(/,/g, ''), 10) >= 10 && (c.style === 'pop' || c.style === 'label')) { const v = parseInt(nm[2].replace(/,/g, ''), 10), shown = Math.round(v * eo(clamp(age / 0.8))); lines = [nm[1] + shown.toLocaleString('en-US') + nm[3]]; }
     else if (c.style === 'label' || !c.style) typed = lines[0].slice(0, Math.max(1, Math.ceil(age * 34)));
     g.save(); g.globalAlpha = fadeOut; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const fit = (s, size, maxW) => { let fs = size; g.font = `900 ${fs}px Inter, sans-serif`; while (g.measureText(s).width > maxW && fs > 20) { fs -= 3; g.font = `900 ${fs}px Inter, sans-serif`; } return fs; };
+    const fit = (s, size, maxW) => { let fs = size; g.font = `900 ${fs}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`; while (g.measureText(s).width > maxW && fs > 20) { fs -= 3; g.font = `900 ${fs}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`; } return fs; };
     if (c.style === 'stamp') {
       g.translate(CX(c.x), CY(c.y, 700)); g.rotate(-0.12); const s = lerp(2.2, 1, eo(clamp(age / 0.18))); g.scale(s, s);
       const fs = fit(lines[0], 150 * KS, 820 * MW), w = g.measureText(lines[0]).width + 70; rr(g, -w / 2, -fs * 0.75, w, fs * 1.5, 16); g.strokeStyle = '#D9503F'; g.lineWidth = 16; g.stroke(); g.fillStyle = 'rgba(244,234,208,0.55)'; g.fill(); g.fillStyle = '#D9503F'; g.fillText(lines[0], 0, 6);

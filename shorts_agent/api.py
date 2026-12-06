@@ -559,7 +559,7 @@ def analytics_get():
     os.environ.update(autopilot.env_overrides())          # the settings of the Assistant tab apply here too
     try:
         rows = analytics.dataset()
-        return {"rows": rows, "insights": analytics.insights(rows),
+        return {"rows": rows, "retention": analytics.retention_rows(rows), "insights": analytics.insights(rows),
                 "hints": {k: analytics.hints(k, rows) for k in ("topic", "hook", "storyboard")}}
     except Exception as e:
         raise HTTPException(400, f"{type(e).__name__}: {str(e)[:250]}")

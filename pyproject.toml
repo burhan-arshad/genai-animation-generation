@@ -1,0 +1,10 @@
+[tool.ruff]
+line-length = 200
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E9", "F"]          # syntax errors and real mistakes (unused or missing names); the style of the code is left alone
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

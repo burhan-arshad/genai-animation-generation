@@ -13,10 +13,10 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from . import brand, styles
-from .config import REPO, SKILL_DIR
+from .config import SKILL_DIR
 from .director import Timing
 from .gemini_voice import MOOD_FOR, load_plan
-from .llm import BudgetExceeded, generate_structured
+from .llm import generate_structured
 
 # ───────────── vocabulary (the engine's names: see engine/styles/film/example/src/core/*.js) ─────────────
 PROPS = ["house", "shop", "barn", "tent", "tree", "pine", "bush", "fence", "lamp", "signpost", "sign", "poster", "crate", "barrel", "table", "desk",
@@ -32,7 +32,7 @@ NECKS = ["none", "scarf", "bowtie", "tie", "collar"]
 PATTERNS = ["plain", "vest", "stripes", "check", "apron", "overalls"]
 EXTRAS = ["glasses", "blush", "mustache", "beard", "freckles", "monocle"]
 SKINS = ["#E0A97A", "#F1C9A0", "#C98B5E", "#9C6240", "#6F4430"]
-SET_KINDS = ["field", "street", "room", "city", "sea", "desert", "mountain", "map", "card"]
+SET_KINDS = ["field", "street", "room", "city", "sea", "desert", "mountain", "forest", "graveyard", "map", "card"]
 TIMES = ["day", "dusk", "night", "dawn", "sepia", "storm"]
 CAMERAS = ["static", "push_in", "pull_out", "pan_left", "pan_right", "drift", "crane_down", "crane_up", "punch_in", "handheld"]
 FRAMINGS = ["establishing", "wide", "full", "medium", "close", "extreme_close"]
@@ -124,10 +124,82 @@ EXTRA_PROPS = {
         _rect(0, 82, 16, 12, "#FFD35A"), _poly([(-12, 88), (0, 100), (12, 88)], "#3A3F4A")]},
 
 }
+EXTRA_PROPS.update({                                    # a second set of ready-made objects: clues, evidence and relics of a mystery
+    "skull": {"name": "skull", "span": 120, "parts": [
+        _ell(0, 74, 72, 66, "#EDE6D6"), _rect(0, 38, 42, 22, "#E2DACA"), _ell(-15, 72, 20, 22, "#2B2A33"), _ell(15, 72, 20, 22, "#2B2A33"),
+        _poly([(0, 58), (-6, 46), (6, 46)], "#2B2A33"), _rect(-12, 30, 4, 12, "#2B2A33"), _rect(0, 30, 4, 12, "#2B2A33"), _rect(12, 30, 4, 12, "#2B2A33"),
+        _ell(-26, 58, 10, 18, "#D8CFBC"), _ell(26, 58, 10, 18, "#D8CFBC")]},
+    "newspaper": {"name": "newspaper", "span": 130, "parts": [
+        _rect(0, 66, 92, 118, "#E8E2D0"), _rect(0, 112, 76, 14, "#2B2A33"), _rect(-18, 84, 34, 30, "#8A8578"), _rect(24, 90, 28, 4, "#5A564C"),
+        _rect(24, 80, 28, 4, "#5A564C"), _rect(24, 70, 28, 4, "#5A564C"), _rect(0, 52, 70, 4, "#5A564C"), _rect(0, 42, 70, 4, "#5A564C"), _rect(0, 32, 70, 4, "#5A564C"),
+        _rect(0, 22, 46, 4, "#5A564C")]},
+    "radio": {"name": "radio", "span": 120, "parts": [
+        _rect(0, 52, 104, 74, "#8C5A3A"), _rect(0, 52, 96, 66, "#6B422B"), _rect(-18, 50, 50, 50, "#C8A06A"), _rect(-18, 62, 42, 3, "#6B422B"), _rect(-18, 50, 42, 3, "#6B422B"),
+        _rect(-18, 38, 42, 3, "#6B422B"), _disc(30, 64, 26, "#F4EAD0"), _rect(30, 64, 2, 16, "#2B2A33"), _disc(30, 36, 14, "#E2B33C"), _poly([(40, 90), (44, 90), (66, 128), (62, 128)], "#3A3F4A")]},
+    "phone": {"name": "phone", "span": 130, "parts": [
+        _ell(0, 12, 64, 22, "#2B2A33"), _rect(0, 62, 8, 96, "#C8952F"), _disc(0, 112, 28, "#2B2A33"), _rect(26, 78, 9, 34, "#2B2A33"),
+        _ell(26, 98, 20, 14, "#2B2A33"), _ell(26, 60, 20, 14, "#2B2A33"), _rect(0, 36, 22, 10, "#C8952F")]},
+    "camera": {"name": "camera", "span": 150, "parts": [
+        _poly([(-4, 62), (4, 62), (-34, 2), (-42, 2)], "#6B422B"), _poly([(-4, 62), (4, 62), (34, 2), (42, 2)], "#6B422B"), _rect(0, 30, 6, 60, "#6B422B"),
+        _rect(0, 98, 76, 52, "#3A3F4A"), _rect(0, 98, 66, 42, "#2B2A33"), _disc(0, 98, 36, "#C8952F"), _disc(0, 98, 28, "#BFE3F2"), _disc(-5, 103, 9, "#FFFFFF"),
+        _rect(24, 128, 14, 8, "#E2B33C")]},
+    "gravestone": {"name": "gravestone", "span": 150, "parts": [
+        _rect(0, 6, 76, 12, "#7A7A86"), _rect(0, 50, 58, 90, "#9A9AA6"), _ell(0, 96, 58, 44, "#9A9AA6"), _rect(0, 100, 6, 30, "#6E6E7A"), _rect(0, 108, 22, 6, "#6E6E7A"),
+        _rect(0, 66, 30, 3, "#6E6E7A"), _rect(0, 56, 30, 3, "#6E6E7A"), _rect(0, 46, 22, 3, "#6E6E7A"), _poly([(-44, 12), (-38, 28), (-32, 12)], "#4E8A55"), _poly([(30, 12), (36, 24), (42, 12)], "#4E8A55")]},
+    "footprints": {"name": "footprints", "span": 170, "parts": [                      # flat and wide: drawn in the 100 unit box as it is (not normalised)
+        _ell(-34, 14, 13, 23, "#6B4B2E"), _disc(-38, 29, 4, "#6B4B2E"), _disc(-34, 31, 4, "#6B4B2E"), _disc(-30, 29, 4, "#6B4B2E"),
+        _ell(0, 22, 13, 23, "#6B4B2E"), _disc(-4, 37, 4, "#6B4B2E"), _disc(0, 39, 4, "#6B4B2E"), _disc(4, 37, 4, "#6B4B2E"),
+        _ell(34, 12, 13, 23, "#6B4B2E"), _disc(30, 27, 4, "#6B4B2E"), _disc(34, 29, 4, "#6B4B2E"), _disc(38, 27, 4, "#6B4B2E")]},
+    "hat": {"name": "hat", "span": 110, "parts": [
+        _ell(0, 14, 96, 20, "#2B2A33"), _rect(0, 58, 54, 70, "#2B2A33"), _ell(0, 93, 54, 12, "#3A3A46"), _rect(0, 32, 54, 12, "#8C2F3A"), _rect(-16, 60, 6, 50, "#3A3A46")]},
+    "mask": {"name": "mask", "span": 130, "parts": [
+        _ell(0, 64, 76, 100, "#F4EAD0"), _ell(-18, 76, 24, 14, "#2B2A33"), _ell(18, 76, 24, 14, "#2B2A33"), _poly([(0, 66), (-7, 46), (7, 46)], "#D8CFBC"),
+        _poly([(-20, 32), (0, 24), (20, 32), (0, 38)], "#C8283A"), _rect(0, 104, 36, 6, "#C8283A"), _rect(-30, 100, 8, 4, "#E2B33C"), _rect(30, 100, 8, 4, "#E2B33C")]},
+    "diary": {"name": "diary", "span": 110, "parts": [
+        _rect(0, 52, 74, 96, "#6B2F3A"), _rect(-32, 52, 10, 96, "#4A1F28"), _rect(37, 52, 6, 90, "#E8E2D0"), _rect(4, 62, 38, 30, "#E8D9A8"),
+        _rect(4, 68, 28, 3, "#6B422B"), _rect(4, 58, 28, 3, "#6B422B"), _rect(30, 52, 14, 20, "#E2B33C"), _disc(30, 52, 6, "#C8952F")]},
+    "pocketwatch": {"name": "pocketwatch", "span": 130, "parts": [
+        _poly([(-2, 96), (2, 96), (10, 130), (-10, 130)], "#C8952F"), _rect(0, 96, 14, 14, "#C8952F"), _disc(0, 54, 78, "#C8952F"), _disc(0, 54, 66, "#F4EAD0"),
+        _part("rect", 0, 66, 4, 24, "#2B2A33"), _part("rect", 8, 56, 4, 20, "#2B2A33", rot=70), _disc(0, 54, 7, "#2B2A33"), _rect(0, 88, 3, 6, "#2B2A33"), _rect(0, 20, 3, 6, "#2B2A33"),
+        _rect(-34, 54, 6, 3, "#2B2A33"), _rect(34, 54, 6, 3, "#2B2A33")]},
+    "microscope": {"name": "microscope", "span": 150, "parts": [
+        _rect(0, 8, 74, 16, "#3A3F4A"), _rect(-20, 56, 10, 90, "#3A3F4A"), _poly([(-26, 100), (-14, 100), (10, 76), (-2, 70)], "#3A3F4A"),
+        _part("rect", 8, 98, 16, 66, "#C8952F", rot=-18), _part("rect", 18, 66, 12, 16, "#3A3F4A", rot=-18), _rect(10, 40, 52, 6, "#C8952F"), _disc(2, 130, 14, "#3A3F4A")]},
+})
+def _top(parts: list[dict]) -> float:
+    """The highest point of a blueprint (y goes up from 0 at the foot)."""
+    t = 0.0
+    for q in parts:
+        if q["shape"] == "poly":
+            t = max(t, max(y for _, y in q["pts"]))
+        elif q["shape"] == "text":
+            t = max(t, q["y"] + q["h"])
+        else:
+            t = max(t, q["y"] + (max(q["w"], q["h"]) / 2 if q.get("rot") else q["h"] / 2))
+    return t
+
+
+def _normalize(bp: dict) -> None:
+    """The engine draws a blueprint in a box 100 units high (span pixels): the drawing is scaled to fit it and `span` becomes its real height in pixels."""
+    top = _top(bp["parts"])
+    f = 98 / top
+    for q in bp["parts"]:
+        for k in ("x", "y", "w", "h"):
+            q[k] = round(q[k] * f, 2)
+        q["pts"] = [[round(x * f, 2), round(y * f, 2)] for x, y in q["pts"]]
+    bp["span"] = round(top / 0.98)
+
+
+for _n in ("skull", "newspaper", "radio", "phone", "camera", "gravestone", "hat", "mask", "diary", "pocketwatch", "microscope"):
+    _normalize(EXTRA_PROPS[_n])
 ALIAS = {"boat": "lifeboat", "rowboat": "lifeboat", "dinghy": "lifeboat", "lamp_lit": "lantern", "treasure": "chest", "treasure_chest": "chest",
          "frame": "painting", "artwork": "painting", "magnifying_glass": "magnifier", "stone_tablet": "tablet", "manuscript": "openbook",
          "map": "scroll", "document": "letter", "newspaper": "poster", "briefcase": "suitcase", "bag": "suitcase", "question": "question_mark"}
 
+ALIAS.pop("newspaper", None)                            # a newspaper is its own object now (it used to be drawn as a poster)
+ALIAS.update({"telephone": "phone", "top_hat": "hat", "tophat": "hat", "grave": "gravestone", "tombstone": "gravestone", "headstone": "gravestone",
+              "journal": "diary", "notebook": "diary", "watch": "pocketwatch", "pocket_watch": "pocketwatch", "tracks": "footprints", "footprint": "footprints",
+              "bones": "skull", "skeleton": "skull", "wireless": "radio", "paper": "newspaper", "headline": "newspaper", "photographer": "camera"})
 ALIAS.update({"shaft": "pit_shaft", "cavern": "cave", "tower": "lighthouse", "photo": "photograph", "picture": "photograph"})
 
 def canon(name) -> str:

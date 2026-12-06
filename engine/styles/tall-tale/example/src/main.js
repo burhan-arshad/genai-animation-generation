@@ -26,7 +26,7 @@ function draw(t) {
 
 (async () => {
   try {
-    await document.fonts.load('900 100px Inter'); await document.fonts.load('800 100px Inter');
+    await document.fonts.load('900 100px Inter'); await document.fonts.load('800 100px Inter'); await document.fonts.load('700 100px "Noto Nastaliq Urdu"', 'اردو'); await document.fonts.load('700 100px "Noto Sans Devanagari"', 'हिन्दी');
     const script = await (await fetch('script.json', { cache: 'no-store' })).json();
     await loadTiming();
     buildCaptions(script);
@@ -54,3 +54,4 @@ function draw(t) {
     }
   } catch (e) { OP.bootError = String(e && e.stack || e); console.error(e); }
 })();
+

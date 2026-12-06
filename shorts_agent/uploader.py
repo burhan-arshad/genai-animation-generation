@@ -91,7 +91,8 @@ def build_metadata(project: Path, key: str | None = None) -> dict:
         title = title[:95].rsplit(" ", 1)[0]
     footer = u.get("footer", "Narrated and animated with AI tools. The script is written from the sources above.")
     hashtags = u.get("hashtags", "#shorts")
-    parts = [s["lines"][0]["text"]]
+    q = str((s.get("hook") or {}).get("end_question") or "").strip()
+    parts = [s["lines"][0]["text"]] + ([q[0] + q[1:].lower()] if len(q) > 3 else [])             # the question of the ending, in the first lines of the description
     if os.getenv("SOURCES_IN_DESCRIPTION", "0") == "1":              # off by default: no links in the description for now
         parts.append("Sources:\n" + "\n".join(f"- {x}" for x in s["sources"]))
     else:

@@ -6,6 +6,7 @@ The assistant uses it gently: hints in the prompts of the topic, hook and film s
 and a share of the choices (LEARN_EXPLORE) always stays random so that the channel does not get stuck."""
 from __future__ import annotations
 
+import argparse
 import csv
 import datetime as dt
 import io
@@ -13,13 +14,14 @@ import json
 import os
 import random
 import re
+import sys
 import time
 
 from . import hooks, store, uploader
 from .config import PROJECTS_ROOT
 
 STAT_COLS = {"shares": "INTEGER", "subs": "INTEGER", "minutes": "REAL", "views7": "INTEGER", "pct7": "REAL",
-             "shares7": "INTEGER", "subs7": "INTEGER", "published": "TEXT", "privacy": "TEXT"}
+             "shares7": "INTEGER", "subs7": "INTEGER", "published": "TEXT", "privacy": "TEXT", "curve": "TEXT"}
 METRICS = ["views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained",
            "views,averageViewDuration,averageViewPercentage"]
 
@@ -107,6 +109,17 @@ def refresh() -> dict:
                 d = dict(zip(head, rows[0]))
                 g.update(views7=_num(d.get("views"), int), pct7=_num(d.get("averageViewPercentage")), shares7=_num(d.get("shares"), int),
                          subs7=_num(d.get("subscribersGained"), int))
+        for vid, g in got.items():                         # where do the viewers leave: the audience-watch ratio at every 1% of the video
+            pub = _parse(g.get("published"))
+            if g.get("privacy") != "public" or not pub or (now - pub).days < 2 or (g.get("views") or 0) < 20:
+                continue
+            try:
+                c = fetch_curve(an, vid, pub.date().isoformat(), today.isoformat())
+            except Exception as e:
+                print(f"[analytics] retention curve of {vid} skipped ({type(e).__name__}): {str(e)[:100]}")
+                continue
+            if c:
+                g["curve"] = json.dumps(c)
         ok = True
     except Exception as e:                                 # views and likes still work without the Analytics API
         print(f"[analytics] retention not available ({type(e).__name__}): {str(e)[:150]}")
@@ -117,6 +130,14 @@ def refresh() -> dict:
         con.execute(f"UPDATE stats SET {sets} WHERE job_id=?", (*g.values(), time.time(), jid))
     con.commit()
     return {"updated": len(got), "analytics": ok}
+
+
+def fetch_curve(an, vid: str, start: str, end: str) -> list[float] | None:
+    """The retention curve of one video: audienceWatchRatio at 1%, 2% ... 100% of its length (more than 1.0 = parts that were watched twice)."""
+    r = an.reports().query(ids="channel==MINE", startDate=start, endDate=end, metrics="audienceWatchRatio",
+                           dimensions="elapsedVideoTimeRatio", filters=f"video=={vid}").execute()
+    vals = [float(x[1]) for x in sorted(r.get("rows", []), key=lambda x: x[0])]
+    return vals if len(vals) >= 20 else None
 
 
 def stale(hours: float = 12) -> bool:
@@ -156,6 +177,7 @@ def features(job: dict) -> dict:
     if not live["words"] and job.get("feat"):
         try:
             snap = json.loads(job["feat"])
+            snap.pop("timeline", None)
             snap.update({k: live[k] for k in ("kind", "hook_type", "end_type", "quality_score", "tokens")})
             snap["has_features"] = int(bool(snap.get("words")))
             return snap
@@ -172,6 +194,7 @@ def snapshot(job: dict) -> bool:
         return False
     for k in ("quality_score", "tokens"):
         live.pop(k, None)
+    live["timeline"] = _timeline(PROJECTS_ROOT / job["slug"])
     store.set_job(job["id"], feat=json.dumps(live))
     return True
 
@@ -182,6 +205,24 @@ def snapshot_missing() -> int:
     for r in store.db().execute("SELECT * FROM jobs WHERE status='uploaded' AND (feat IS NULL OR feat='')").fetchall():
         n += snapshot(dict(r))
     return n
+
+
+def _timeline(p) -> dict:
+    """What happens when: the spoken lines and the shots with their times (kept in the snapshot, so a cleanup does not lose it)."""
+    ln = (_read(p / "data" / "lines.json") or {}).get("lines", [])
+    shots = (_read(p / "story.json") or {}).get("shots", [])
+    return {"lines": [[round(float(l.get("start", 0)), 2), round(float(l.get("end", 0)), 2), str(l.get("text", ""))[:70]] for l in ln],
+            "shots": [[round(float(s.get("at", 0)), 2), s.get("framing", ""), s.get("set", ""), s.get("camera", "")] for s in shots]}
+
+
+def timeline_of(job: dict) -> dict:
+    t = _timeline(PROJECTS_ROOT / job["slug"])
+    if t["lines"]:
+        return t
+    try:
+        return json.loads(job.get("feat") or "{}").get("timeline") or t
+    except ValueError:
+        return t
 
 
 def _live_features(job: dict) -> dict:
@@ -248,11 +289,15 @@ def with_perf(rows: list[dict]) -> list[dict]:
 def dataset() -> list[dict]:
     out = []
     for r in _con().execute("SELECT j.*, s.views, s.likes, s.comments, s.avg_pct, s.avg_sec, s.shares, s.subs, s.minutes, s.views7, s.pct7, s.shares7, s.subs7, "
-                            "s.published, s.privacy FROM jobs j JOIN stats s ON s.job_id = j.id WHERE j.status='uploaded' ORDER BY j.id"):
+                            "s.published, s.privacy, s.curve FROM jobs j JOIN stats s ON s.job_id = j.id WHERE j.status='uploaded' ORDER BY j.id"):
         j = dict(r)
         row = {k: j.get(k) for k in ("id", "topic", "youtube_id", "views", "views7", "avg_pct", "pct7", "avg_sec", "likes", "comments", "shares", "subs",
                                      "minutes", "published", "privacy")}
         row.update(features(j))
+        try:
+            row["curve"] = json.loads(j["curve"]) if j.get("curve") else None
+        except ValueError:
+            row["curve"] = None
         v = row["views"] or 0
         row["like_rate"] = round(100 * (row["likes"] or 0) / v, 2) if v else 0
         pub = _parse(row["published"] or "")
@@ -278,6 +323,7 @@ def _hour_bucket(r):
 YN = lambda k: (lambda r: "yes" if r[k] else "no")
 DIMS = [
     ("kind", "Kind of mystery", "topic", lambda r: r["kind"]),
+    ("end_type", "How the video ends", "topic", lambda r: r.get("end_type") or None),
     ("hook_len", "Hook length", "hook", lambda r: _b(r["hook_words"], (7, 10), ("up to 6 words", "7-9 words", "10+ words"))),
     ("hook_number", "Hook has a number", "hook", YN("hook_number")),
     ("hook_contrast", "Hook has a contradiction word", "hook", YN("hook_contrast")),
@@ -317,8 +363,68 @@ def _groups(rows: list[dict], fn) -> list[dict]:
         if k is not None:
             g.setdefault(k, []).append(r)
     out = [{"value": k, "n": len(rs), "perf": round(sum(r["perf"] for r in rs) / len(rs), 2), "retention": _mean([_ret(r) for r in rs]),
-            "views": _median([r.get("views7") or r.get("views") for r in rs])} for k, rs in g.items()]
+            "views": _median([r.get("views7") or r.get("views") for r in rs]),
+            "comments_per_100": round(100 * sum(r.get("comments") or 0 for r in rs) / max(1, sum(r.get("views") or 0 for r in rs)), 2)} for k, rs in g.items()]
     return sorted(out, key=lambda x: -x["perf"])
+
+
+# ───────────── where viewers leave ─────────────
+def retention_report(curve: list[float], duration: float, timeline: dict | None = None, top: int = 3) -> dict:
+    """The retention curve of one video (watch ratio at 1%, 2% ... 100%) -> how many stayed and the biggest losses, each with the line and the shot that was on screen."""
+    n = len(curve or [])
+    if n < 10 or not duration or duration <= 0:
+        return {}
+    tl = timeline or {"lines": [], "shots": []}
+    at = lambda sec: curve[min(n - 1, max(0, round(sec / duration * n) - 1))]
+    drops = [(curve[k - 1] if k else 1.0) - curve[k] for k in range(n)]
+    picked: list[int] = []
+    for k in sorted(range(n), key=lambda k: -drops[k]):
+        if drops[k] <= 0.01:
+            break
+        if all(abs(k - j) >= 3 for j in picked):
+            picked.append(k)
+        if len(picked) == top:
+            break
+
+    def where(sec: float) -> tuple[str, str]:
+        line = ""
+        for l in tl["lines"]:                                              # the line that had started (a viewer leaves when something begins)
+            if l[0] <= sec + 0.05:
+                line = l[2]
+        shot = ""
+        for s in tl["shots"]:
+            if s[0] <= sec:
+                shot = f"{s[1]}/{s[2]}"
+        return line, shot
+
+    out = []
+    for k in sorted(picked):
+        t = (k + 1) / n * duration
+        line, shot = where(t)
+        out.append({"t": round(t, 1), "loss": round(drops[k], 3), "line": line, "shot": shot})
+    return {"stay_3s": round(at(3.0), 3), "stay_10s": round(at(10.0), 3), "stay_half": round(curve[n // 2 - 1], 3), "end": round(curve[-1], 3), "drops": out}
+
+
+def retention_rows(rows: list[dict] | None = None) -> list[dict]:
+    out = []
+    for r in (dataset() if rows is None else rows):
+        c, dur = r.get("curve"), r.get("duration") or 0
+        if not c or not dur:
+            continue
+        job = store.get_job(r["id"])
+        rep = retention_report(c, dur, timeline_of(job) if job else None)
+        if rep:
+            out.append({"id": r["id"], "topic": r["topic"], "views": r.get("views"), "duration": dur, **rep})
+    return out
+
+
+def retention_summary(rr: list[dict]) -> dict | None:
+    if not rr:
+        return None
+    mean = lambda k: round(sum(r[k] for r in rr) / len(rr), 3)
+    worst = sorted(max(r["drops"], key=lambda d: d["loss"])["t"] for r in rr if r["drops"])
+    return {"videos": len(rr), "stay_3s": mean("stay_3s"), "stay_10s": mean("stay_10s"), "stay_half": mean("stay_half"), "end": mean("end"),
+            "typical_biggest_drop_s": worst[len(worst) // 2] if worst else None}
 
 
 def _slim(r: dict) -> dict:
@@ -343,7 +449,7 @@ def insights(rows: list[dict] | None = None) -> dict:
     order = sorted(sc, key=lambda r: -r["perf"])
     on = os.getenv("LEARN", "1") != "0"
     return {"videos": len(rows), "scored": len(sc), "needed": need, "learning": on, "ready": on and len(sc) >= need, "groups": groups,
-            "unfeatured": len(sc) - len(featured), "findings": findings, "top": [_slim(r) for r in order[:3]], "bottom": [_slim(r) for r in order[-3:][::-1]] if len(order) > 3 else []}
+            "unfeatured": len(sc) - len(featured), "retention": retention_summary(retention_rows(rows)), "findings": findings, "top": [_slim(r) for r in order[:3]], "bottom": [_slim(r) for r in order[-3:][::-1]] if len(order) > 3 else []}
 
 
 # ───────────── what the assistant takes from it ─────────────
@@ -433,7 +539,7 @@ PREFERRED = ["id", "topic", "youtube_id", "published", "privacy", "views", "view
 
 def export_csv() -> str:
     rows = dataset()
-    cols = PREFERRED + sorted({k for r in rows for k in r} - set(PREFERRED))
+    cols = PREFERRED + sorted({k for r in rows for k in r} - set(PREFERRED) - {"curve"})
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
@@ -445,3 +551,30 @@ def export_csv() -> str:
 def export_json() -> str:
     rows = dataset()
     return json.dumps({"exported": dt.datetime.now(dt.timezone.utc).isoformat(), "videos": rows, "insights": insights(rows)}, indent=2, ensure_ascii=False, default=str)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="YouTube stats of your videos")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("refresh")
+    r = sub.add_parser("retention", help="where the viewers of each video leave (the line and the shot on screen)")
+    r.add_argument("--job", type=int, default=None)
+    a = ap.parse_args(argv)
+    if a.cmd == "refresh":
+        print(refresh())
+        return 0
+    rr = [x for x in retention_rows() if a.job in (None, x["id"])]
+    if not rr:
+        print("No retention curves yet: refresh the stats (videos need 2 days and 20 views, and the Analytics permission).")
+        return 0
+    for x in rr:
+        print(f"\n#{x['id']} {x['topic']}  ({x['views']} views, {x['duration']} s): {round(100 * x['stay_3s'])}% still watching at 3 s, {round(100 * x['stay_half'])}% at half, {round(100 * x['end'])}% at the end")
+        for d in x["drops"]:
+            print(f"   -{round(100 * d['loss'])}% at {d['t']} s  [{d['shot']}]  {d['line']}")
+    s = retention_summary(rr)
+    print(f"\nAll {s['videos']} videos: {round(100 * s['stay_3s'])}% at 3 s, {round(100 * s['stay_half'])}% at half; the biggest drop is typically at {s['typical_biggest_drop_s']} s")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

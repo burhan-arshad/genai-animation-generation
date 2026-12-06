@@ -21,7 +21,7 @@ from . import notify, quality, schedule, store, styles, uploader
 from .config import REPO
 from .llm import tokens_between
 from . import llm as _llm
-from .pipeline import FLOW, TERMINAL, run as run_pipeline
+from .pipeline import FLOW, run as run_pipeline
 
 PATH = REPO / "autopilot.json"
 STATE = REPO / "logs" / "assistant_state.json"
@@ -395,8 +395,15 @@ def run_once(force: bool = False) -> int:
     os.environ.update(env_overrides())
     notes, made, code = [], [], 0
     try:
+        try:
+            from . import backup, health
+            b = backup.daily()                                   # once a day: the databases and the settings
+            if b:
+                print(f"[backup] {b}")
+        except Exception as e:
+            notes.append(f"The daily backup failed ({type(e).__name__}): {str(e)[:120]}")
         _refresh_stats(cfg, notes)
-        code = _cycle(cfg, notes, made)
+        code = _cycle(cfg, notes, made) if health.disk_guard(notes) else 1
     except Exception:
         notes.append("CRASH:\n" + traceback.format_exc())
         code = 1

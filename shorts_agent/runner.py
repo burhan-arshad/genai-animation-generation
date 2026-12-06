@@ -26,7 +26,22 @@ def run_stage(label: str, cmd: list[str], cwd: Path, must_contain: str | None = 
     print(f"[{label}] running ...", flush=True)
     start = time.time()
     env = {**os.environ, **render_env("preview" if label == "check" else None, project=cwd)}   # the check only looks for errors: draw it tiny
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, creationflags=proc_flags())
+    from .health import kill_tree, stage_timeout
+    limit = stage_timeout(label)
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env,
+                            creationflags=proc_flags(), start_new_session=(os.name != "nt"))
+    try:
+        out, err = proc.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:                        # a render that hangs must not block the assistant for ever
+        kill_tree(proc)
+        try:
+            out, err = proc.communicate(timeout=20)
+        except Exception:
+            out, err = "", ""
+        (cwd / "logs").mkdir(exist_ok=True)
+        (cwd / "logs" / f"{label}.log").write_text(f"$ {' '.join(cmd)}\n\nSTOPPED: no answer after {limit / 60:.0f} minutes\n\n{out}\n--- stderr ---\n{err}", encoding="utf-8")
+        raise StageError(f"stage '{label}' did not finish in {limit / 60:.0f} minutes and was stopped (hung?). Raise STAGE_TIMEOUT_{label.upper()} (minutes) in .env if the stage is just slow.")
+    p = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
     secs = time.time() - start
     log_dir = cwd / "logs"
     log_dir.mkdir(exist_ok=True)

@@ -3,7 +3,6 @@ import re
 import pytest
 
 from shorts_agent import niche, pipeline, store, styles, topics
-from shorts_agent.doctor import check_hardcoded_paths, RESULTS
 from shorts_agent.storyboard_agent import era_props
 
 

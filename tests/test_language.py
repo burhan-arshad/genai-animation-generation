@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ from fastapi import HTTPException
 
 from shorts_agent import api, director, gemini_voice as gv, lang, runner, translate, uploader
 from shorts_agent.config import REPO
-from tests.test_voice_hooks import LINES, fake_pcm
+from tests.test_voice_hooks import fake_pcm
 
 UR = ["اٹھارہ سو انہتر میں کنویں سے ایک دیو ملا.", "لیکن وہ ایک مذاق تھا، اور سب کچھ ایک بحث سے شروع ہوا."]
 EN = ["In eighteen sixty-nine a giant was found in a well.", "But it was a joke, and it started with an argument."]
@@ -196,3 +197,84 @@ def test_blocked_voice_models_are_named_with_their_reason(monkeypatch):
         gv.synth("a", "b", "Puck", 3.0)
     msg = str(e.value)
     assert "no voice model can be used right now" in msg and "gemini-3.1-flash-tts-preview is blocked until" in msg and "gemini-2.5-flash-preview-tts is blocked until" in msg and "day: quota exceeded" in msg
+
+
+# ───────────── Urdu and Hindi series ─────────────
+WORDS = ["اول", "دوم", "سوم", "چہارم", "پنجم"]
+
+
+def fake_chunks(calls):
+    def gen(prompt, schema, system=None, temperature=0.8, task="script", images=None):
+        calls.append(prompt)
+        if schema is translate.Titles:
+            n = len([l for l in prompt.splitlines() if l[:1].isdigit()])
+            return translate.Titles(items=[f"باب {WORDS[i]}" for i in range(n)])
+        n = len([l for l in prompt.split("ENGLISH LINES:")[1].splitlines() if l[:1].isdigit() and ": " in l])
+        return translate.Translated(lines=[f"سطر {WORDS[i % 5]}." for i in range(n)], title="عنوان", hook_text="دعویٰ", end_question="سوال")
+    return gen
+
+
+def test_a_long_episode_is_translated_in_chunks_with_the_chapter_names(tmp_path, monkeypatch):
+    lines = [{"text": f"English line number {i}.", "ch": i // 20} for i in range(100)]
+    S = {"title": "The Plague: Episode 1", "lines": lines, "chapters": [{"ch": c, "title": t} for c, t in enumerate(["Cold Open", "The Heat", "The Cause", "Ergot", "The End"])],
+         "hook": {"type": "series", "text": "DANCE", "end_type": "cliffhanger", "candidates": [], "end_question": "NEXT: ERGOT"}}
+    (tmp_path / "data").mkdir()
+    (tmp_path / "script.json").write_text(json.dumps(S))
+    calls = []
+    monkeypatch.setattr(translate, "generate_structured", fake_chunks(calls))
+    monkeypatch.setattr(translate.styles, "active", lambda: SimpleNamespace(caps_mode="auto"))
+    assert translate.translate_project(tmp_path, "ur") is True
+    out = json.loads((tmp_path / "script.json").read_text())
+    assert len(calls) == 5 and len(out["lines"]) == 100 and all(l["text_en"].startswith("English line") for l in out["lines"])        # 30 + 30 + 30 + 10 lines, then the chapter names
+    assert "PREVIOUS LINES" not in calls[0] and "PREVIOUS LINES" in calls[1] and "PREVIOUS LINES" in calls[3]
+    assert [c["title"] for c in out["chapters"]] == [f"باب {w}" for w in WORDS] and out["chapters"][0]["title_en"] == "Cold Open"
+    assert translate.restore_english(tmp_path) is True
+    back = json.loads((tmp_path / "script.json").read_text())
+    assert back["chapters"][1]["title"] == "The Heat" and "title_en" not in back["chapters"][1] and back["lines"][0]["text"] == "English line number 0."
+
+
+def test_a_short_script_is_one_call_and_a_tiny_tail_is_not_a_chunk():
+    calls = []
+    import shorts_agent.translate as T
+    orig = T.generate_structured
+    T.generate_structured = fake_chunks(calls)
+    try:
+        T.translate_many([f"Line {i}." for i in range(38)], "t", "h", "q", "ur")
+        assert len(calls) == 1
+        calls.clear()
+        T.translate_many([f"Line {i}." for i in range(64)], "t", "h", "q", "ur")                # 30 + 34: the tail of 4 joins the last chunk
+        assert len(calls) == 2
+    finally:
+        T.generate_structured = orig
+
+
+def test_the_series_is_no_longer_blocked_for_urdu_and_hindi():
+    from shorts_agent import pipeline
+    assert "series episodes are English only" not in (REPO / "shorts_agent" / "pipeline.py").read_text(encoding="utf-8") and hasattr(pipeline, "advance")
+
+
+def test_an_urdu_episode_always_uses_the_gemini_voice(monkeypatch):
+    from shorts_agent import series
+    monkeypatch.setenv("SERIES_VOICE", "kokoro")
+    monkeypatch.setattr(lang, "code", lambda: "en")
+    with series.episode_env():
+        assert os.environ["VOICE_ENGINE"] == "kokoro"
+    monkeypatch.setattr(lang, "code", lambda: "ur")
+    with series.episode_env():
+        assert os.environ["VOICE_ENGINE"] == "gemini" and os.environ["STAGE_TIMEOUT_SCALE"] == "4"
+
+
+def test_the_acting_of_an_urdu_episode_follows_the_english_of_the_line():
+    from shorts_agent import series
+    card = {"cast": ["ana", "bo"], "reveals": [], "beats": [], "callouts": [], "object": "scroll", "mood": "think", "effect": "none", "fx": "none"}
+    shots = series.scene_shots(card, [0], 0, "street", "cut", 0, ["لوگ ناچتے رہے."], ["The people danced on."])
+    assert all(a["legs"] == "dance" for a in shots[0]["actors"])
+
+
+def test_the_voice_is_wanted_with_any_gemini_key(monkeypatch):
+    for n in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "VOICE_ENGINE"):
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setattr(gv, "settings", lambda: {"engine": "gemini"})
+    assert gv.wanted() is False
+    monkeypatch.setenv("GEMINI_API_KEY_2", "key-b")
+    assert gv.wanted() is True

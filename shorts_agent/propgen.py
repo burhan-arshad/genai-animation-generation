@@ -7,7 +7,6 @@ import json
 import os
 import re
 import copy
-import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -274,4 +273,5 @@ def _critic(sheet: bytes, defs: dict) -> list[Check]:
         print(f"[props] critic skipped ({type(e).__name__}: {str(e)[:120]})")
         return []
     return [c for c in r.items if not c.ok and _ident(c.name) in defs]
+
 

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from . import brand, filmboard as F, hooks, niche, store, styles
+from . import brand, filmboard as F, hooks, lang, niche, store, styles
 from .config import SKILL_DIR
 from .director import Timing
 from .gemini_voice import load_plan
@@ -45,7 +45,7 @@ def episode_env():
     """The settings that make the usual stages work for a long episode (no speed-up of the voice, more shots, other duration limits, the local voice)."""
     c = cfg()
     want = {"VOICE_MAX_SECONDS": "0", "VOICE_SEGMENTS": "8", "FILM_MAX_SHOTS": "260", "QA_MIN_DUR": "190", "QA_MAX_DUR": str(c["minutes"] * 120),
-            "LONGFORM_WIDE": "1" if c["wide"] else "0", "VOICE_ENGINE": "gemini" if c["voice"] == "gemini" else "kokoro"}
+            "LONGFORM_WIDE": "1" if c["wide"] else "0", "VOICE_ENGINE": "gemini" if (c["voice"] == "gemini" or lang.code() != "en") else "kokoro", "STAGE_TIMEOUT_SCALE": "4"}
     old = {k: os.environ.get(k) for k in want}
     os.environ.update(want)
     try:
@@ -630,7 +630,7 @@ SOLO_X = [40, 56, 34, 62, 48]
 TRANS = ["whip", "wipe", "fade", "dissolve"]
 
 
-def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, seq: int, texts: list[str] | None = None) -> list[dict]:
+def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, seq: int, texts: list[str] | None = None, cue_texts: list[str] | None = None) -> list[dict]:
     """One shot per spoken line. Three kinds of shot (two people, one person, the object alone), people who walk and look at the object,
     a different camera and framing every time, reveals on their words."""
     chars = card["cast"][:3]
@@ -643,7 +643,7 @@ def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, se
     out, fx_done = [], False
     for j, i in enumerate(rng):
         n = seq + j
-        cue = acting_cues(texts[i]) if texts else {}
+        cue = acting_cues((cue_texts or texts)[i]) if (cue_texts or texts) else {}        # the English of the line (an Urdu or Hindi episode keeps it in text_en)
         object_shot = j % 5 == 4 and j < len(rng) - 1
         solo = (not object_shot) and (len(chars) == 1 or n % 3 == 1)
         ox = [60, 36, 70, 44][n % 4]
@@ -659,10 +659,11 @@ def scene_shots(card: dict, rng: list[int], ci: int, sid: str, first_tr: str, se
                         bl.append(F._beat(rev[i]["word"], "shock", "both_up", "jump"))
                 x0 = xs[k]
                 lc = cue.get("legs", "")
-                run = lc == "run" and k == 0
+                run = lc == "run"                                              # everybody in the picture flees, in the same direction, one after the other
                 walk = lc == "walk" or (not lc and n % 4 == 3 and k == 0)
-                step = 30 if run else 14
-                x1 = (min(88, x0 + step) if x0 < 50 else max(12, x0 - step)) if (walk or run) else x0
+                step = 30 + 6 * k if run else 14
+                dirn = 1 if xs[0] < 50 else -1
+                x1 = (min(92, max(8, x0 + dirn * step)) if run else (min(88, x0 + step) if x0 < 50 else max(12, x0 - step))) if (walk or run) else x0
                 acts.append(F._actor(who, x0, x1, d=1, face=("r" if x1 > x0 else "l") if x1 != x0 else ("r" if x0 < ox else "l"),
                                      mood=cue.get("mood") or ("think" if n % 5 == 2 else card["mood"]),
                                      arms="down" if lc in ("dance", "walk", "run") else GEST[(i + k) % 6],      # arms that are free swing with the legs
@@ -711,7 +712,7 @@ def compile_draft(b: dict, script: dict, chapters: list, intro: int, outro: int,
                 continue
             sid = set_for(card)
             tr = "fade" if not shots else (TRANS[scenes % 4] if sid != prev else "dissolve")
-            shots += scene_shots(card, rng, ci, sid, tr, seq, [l["text"] for l in script["lines"]])
+            shots += scene_shots(card, rng, ci, sid, tr, seq, [l["text"] for l in script["lines"]], [l.get("text_en") or l["text"] for l in script["lines"]])
             seq += len(rng)
             scenes += 1
             prev = sid
