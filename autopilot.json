@@ -1,5 +1,5 @@
 {
-  "enabled": "1",
+  "enabled": "0",
   "mode": "schedule",
   "buffer": "5",
   "run_time": "10:03",

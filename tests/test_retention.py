@@ -107,3 +107,56 @@ def test_the_command_line_report(db, capsys):  # noqa: F811
     assert A.main(["retention"]) == 0
     out = capsys.readouterr().out
     assert "still watching at 3 s" in out and "It was gone by morning." in out
+
+
+# ───────────── a failed retention request is not silent ─────────────
+def got(vid="V1", views=50, privacy="public", days=5):
+    import datetime as dt
+    pub = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {vid: {"views": views, "privacy": privacy, "published": pub}}
+
+
+class FakeAn:
+    def __init__(self, rows=None, error=None):
+        self.rows, self.error, self.asked = rows, error, []
+
+    def reports(self):
+        return self
+
+    def query(self, **kw):
+        self.asked.append(kw["filters"])
+        return self
+
+    def execute(self):
+        if self.error:
+            raise self.error
+        return {"rows": self.rows}
+
+
+def test_only_public_videos_of_two_days_and_twenty_views_are_asked_for_a_curve():
+    import datetime as dt
+    now = dt.datetime.now(dt.timezone.utc)
+    g = {**got("A"), **got("B", views=5), **got("C", privacy="private"), **got("D", days=1)}
+    an = FakeAn(rows=[[k / 100, 0.9 - k / 200] for k in range(1, 101)])
+    assert A.fetch_curves(an, g, now, now.date()) == (1, 1, []) and an.asked == ["video==A"] and len(json.loads(g["A"]["curve"])) == 100 and "curve" not in g["B"]
+
+
+def test_an_error_of_the_api_is_kept_and_shown(tmp_path, monkeypatch):
+    import datetime as dt
+    monkeypatch.setattr(A, "STATUS_FILE", tmp_path / "status.json")
+    now = dt.datetime.now(dt.timezone.utc)
+    g = got("A")
+    tried, saved, errs = A.fetch_curves(FakeAn(error=RuntimeError("Forbidden: no permission for audienceWatchRatio")), g, now, now.date())
+    assert (tried, saved) == (1, 0) and "Forbidden" in errs[0] and "curve" not in g["A"]
+    A.set_curve_status(tried, saved, errs[0])
+    assert A.curve_status()["error"].startswith("RuntimeError: Forbidden") and A.curve_status()["tried"] == 1
+    assert A.insights([row(1, 50, 100)])["retention_status"]["tried"] == 1
+    monkeypatch.setattr(A, "STATUS_FILE", tmp_path / "missing.json")
+    assert A.curve_status() == {}
+
+
+def test_too_few_rows_from_youtube_is_not_an_error_but_no_curve():
+    import datetime as dt
+    now = dt.datetime.now(dt.timezone.utc)
+    g = got("A")
+    assert A.fetch_curves(FakeAn(rows=[[0.5, 0.5]]), g, now, now.date()) == (1, 0, [])

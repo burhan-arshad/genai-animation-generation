@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import hooks, store, uploader
-from .config import PROJECTS_ROOT
+from .config import PROJECTS_ROOT, REPO
 
 STAT_COLS = {"shares": "INTEGER", "subs": "INTEGER", "minutes": "REAL", "views7": "INTEGER", "pct7": "REAL",
              "shares7": "INTEGER", "subs7": "INTEGER", "published": "TEXT", "privacy": "TEXT", "curve": "TEXT"}
@@ -85,6 +85,7 @@ def refresh() -> dict:
             got[it["id"]] = {"views": int(s.get("viewCount", 0)), "likes": int(s.get("likeCount", 0)), "comments": int(s.get("commentCount", 0)),
                              "published": sn.get("publishedAt") or "", "privacy": st.get("privacyStatus") or ""}
     ok = False
+    curves, curve_error = 0, ""
     try:
         an = build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False)
         today = dt.date.today()
@@ -109,27 +110,59 @@ def refresh() -> dict:
                 d = dict(zip(head, rows[0]))
                 g.update(views7=_num(d.get("views"), int), pct7=_num(d.get("averageViewPercentage")), shares7=_num(d.get("shares"), int),
                          subs7=_num(d.get("subscribersGained"), int))
-        for vid, g in got.items():                         # where do the viewers leave: the audience-watch ratio at every 1% of the video
-            pub = _parse(g.get("published"))
-            if g.get("privacy") != "public" or not pub or (now - pub).days < 2 or (g.get("views") or 0) < 20:
-                continue
-            try:
-                c = fetch_curve(an, vid, pub.date().isoformat(), today.isoformat())
-            except Exception as e:
-                print(f"[analytics] retention curve of {vid} skipped ({type(e).__name__}): {str(e)[:100]}")
-                continue
-            if c:
-                g["curve"] = json.dumps(c)
+        tried, curves, errs = fetch_curves(an, got, now, today)           # where do the viewers leave
+        curve_error = errs[0] if errs else ""
+        set_curve_status(tried, curves, curve_error)
         ok = True
     except Exception as e:                                 # views and likes still work without the Analytics API
         print(f"[analytics] retention not available ({type(e).__name__}): {str(e)[:150]}")
+        curve_error = f"the Analytics API could not be used ({type(e).__name__}: {str(e)[:120]})"
+        set_curve_status(0, 0, curve_error)
     for vid, g in got.items():
         jid = by_vid[vid]
         con.execute("INSERT OR IGNORE INTO stats(job_id) VALUES(?)", (jid,))
         sets = ", ".join(f"{c}=COALESCE(?, {c})" for c in g) + ", fetched=?"
         con.execute(f"UPDATE stats SET {sets} WHERE job_id=?", (*g.values(), time.time(), jid))
     con.commit()
-    return {"updated": len(got), "analytics": ok}
+    return {"updated": len(got), "analytics": ok, "curves": curves, "curve_error": curve_error}
+
+
+def fetch_curves(an, got: dict, now, today) -> tuple[int, int, list[str]]:
+    """The retention curve of every public video that is 2 days old and has 20 views. Returns (tried, saved, errors); a curve is stored in got[vid]['curve']."""
+    tried, saved, errs = 0, 0, []
+    for vid, g in got.items():
+        pub = _parse(g.get("published"))
+        if g.get("privacy") != "public" or not pub or (now - pub).days < 2 or (g.get("views") or 0) < 20:
+            continue
+        tried += 1
+        try:
+            c = fetch_curve(an, vid, pub.date().isoformat(), today.isoformat())
+        except Exception as e:
+            errs.append(f"{type(e).__name__}: {str(e)[:160]}")
+            print(f"[analytics] retention curve of {vid} skipped ({errs[-1]})")
+            continue
+        if c:
+            g["curve"] = json.dumps(c)
+            saved += 1
+    return tried, saved, errs
+
+
+STATUS_FILE = REPO / "analytics_status.json"
+
+
+def set_curve_status(tried: int, saved: int, error: str = "") -> None:
+    """What the last refresh did about the retention curves (shown in the Analytics tab, so a failure is not silent)."""
+    try:
+        STATUS_FILE.write_text(json.dumps({"time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "tried": tried, "saved": saved, "error": error}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def curve_status() -> dict:
+    try:
+        return json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def fetch_curve(an, vid: str, start: str, end: str) -> list[float] | None:
@@ -449,7 +482,7 @@ def insights(rows: list[dict] | None = None) -> dict:
     order = sorted(sc, key=lambda r: -r["perf"])
     on = os.getenv("LEARN", "1") != "0"
     return {"videos": len(rows), "scored": len(sc), "needed": need, "learning": on, "ready": on and len(sc) >= need, "groups": groups,
-            "unfeatured": len(sc) - len(featured), "retention": retention_summary(retention_rows(rows)), "findings": findings, "top": [_slim(r) for r in order[:3]], "bottom": [_slim(r) for r in order[-3:][::-1]] if len(order) > 3 else []}
+            "unfeatured": len(sc) - len(featured), "retention": retention_summary(retention_rows(rows)), "retention_status": curve_status(), "findings": findings, "top": [_slim(r) for r in order[:3]], "bottom": [_slim(r) for r in order[-3:][::-1]] if len(order) > 3 else []}
 
 
 # ───────────── what the assistant takes from it ─────────────
