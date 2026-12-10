@@ -123,10 +123,13 @@ def test_custom_props_are_cleaned():
         {"shape": "rect", "x": 0, "y": 10, "w": 60, "h": 10, "rot": 0, "color": "#8C5A3A", "text": "", "pts": []},
         {"shape": "circle", "x": 0, "y": 40, "w": 30, "h": 30, "rot": 0, "color": "nope", "text": "", "pts": []},
         {"shape": "poly", "x": 0, "y": 0, "w": 1, "h": 1, "rot": 0, "color": "#F4C542", "text": "", "pts": [[0, 0], [10, 0], [5, 20]]},
-        {"shape": "poly", "x": 0, "y": 0, "w": 1, "h": 1, "rot": 0, "color": "#F4C542", "text": "", "pts": [[0, 0]]}]}])
+        {"shape": "poly", "x": 0, "y": 0, "w": 1, "h": 1, "rot": 0, "color": "#F4C542", "text": "", "pts": [[0, 0]]},
+        {"shape": "rect", "x": 0, "y": 26, "w": 12, "h": 24, "rot": 0, "color": "#6B422B", "text": "", "pts": []},
+        {"shape": "rect", "x": 0, "y": 56, "w": 50, "h": 6, "rot": 0, "color": "#C8952F", "text": "", "pts": []},
+        {"shape": "poly", "x": 0, "y": 0, "w": 1, "h": 1, "rot": 0, "color": "#2B2A33", "text": "", "pts": [[-20, 56], [20, 56], [0, 84]]}]}])
     d.intro_prop = "phono_graph"
     story, problems, warns = F.build(d, timing())
-    assert "phono_graph" in story["custom"] and len(story["custom"]["phono_graph"]["parts"]) == 3 and story["custom"]["phono_graph"]["span"] == 700
+    assert "phono_graph" in story["custom"] and len(story["custom"]["phono_graph"]["parts"]) == 6 and story["custom"]["phono_graph"]["span"] == 700
     assert story["shots"][0]["panel"]["prop"] == "phono_graph"
 
 

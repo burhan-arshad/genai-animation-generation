@@ -190,6 +190,8 @@ def _normalize(bp: dict) -> None:
     bp["span"] = round(top / 0.98)
 
 
+from . import objectlib, objects
+EXTRA_PROPS.update(objectlib.NEW_PROPS)                 # 38 more objects, drawn by hand (objectlib.py)
 for _n in ("skull", "newspaper", "radio", "phone", "camera", "gravestone", "hat", "mask", "diary", "pocketwatch", "microscope"):
     _normalize(EXTRA_PROPS[_n])
 ALIAS = {"boat": "lifeboat", "rowboat": "lifeboat", "dinghy": "lifeboat", "lamp_lit": "lantern", "treasure": "chest", "treasure_chest": "chest",
@@ -200,11 +202,20 @@ ALIAS.pop("newspaper", None)                            # a newspaper is its own
 ALIAS.update({"telephone": "phone", "top_hat": "hat", "tophat": "hat", "grave": "gravestone", "tombstone": "gravestone", "headstone": "gravestone",
               "journal": "diary", "notebook": "diary", "watch": "pocketwatch", "pocket_watch": "pocketwatch", "tracks": "footprints", "footprint": "footprints",
               "bones": "skull", "skeleton": "skull", "wireless": "radio", "paper": "newspaper", "headline": "newspaper", "photographer": "camera"})
-ALIAS.update({"shaft": "pit_shaft", "cavern": "cave", "tower": "lighthouse", "photo": "photograph", "picture": "photograph"})
+ALIAS.update({"shaft": "pit_shaft", "cavern": "cave", "photo": "photograph", "picture": "photograph", "map": "treasure_map"})
+
+def library() -> frozenset[str]:
+    return frozenset(PROPS) | frozenset(EXTRA_PROPS)
+
 
 def canon(name) -> str:
+    """The drawn object a name stands for: the alias table first, then the resolver (shoes -> shoe, aeroplane -> airplane); a name that means nothing is returned as it is."""
     n = re.sub(r"[^a-z0-9_]", "", str(name or "").strip().lower().replace(" ", "_").replace("-", "_"))[:24]
-    return ALIAS.get(n, n)
+    n = ALIAS.get(n, n)
+    if n in PROPS or n in EXTRA_PROPS:
+        return n
+    hit = objects.resolve(str(name or ""), library())
+    return hit[0] if hit else n
 
 def vary_staging(shots: list[dict]) -> int:
     """The same people at the same places in shot after shot look like one frozen picture. From the second shot of such a run on, the people are staged again:
@@ -554,11 +565,26 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
     end_q = re.sub(r"\s+", " ", str(hook.get("end_question") or "")).strip()[:26]
 
     custom: dict[str, dict] = {}
+    redirect: dict[str, str] = {}                       # a drawing by the AI that looked wrong -> the drawn object that is used instead ('' = a sign with its name)
     for c in d.custom_props[:8]:
         cc = clean_custom(c, warns)
         if cc and cc["name"] not in PROPS:
+            q, why = objects.blueprint_quality(cc)
+            if q < objects.MIN_QUALITY:
+                hit = objects.resolve(cc["name"], library())
+                redirect[cc["name"]] = hit[0] if hit else ""
+                warns.append(f"custom object '{cc['name']}' looked wrong ({why}): " + (f"'{hit[0]}' is used instead" if hit else "a sign with its name is used instead"))
+                continue
             custom[cc["name"]] = cc
     known = set(PROPS) | set(custom) | set(EXTRA_PROPS)
+
+    def res(x) -> str:                                  # what the AI wrote -> the object that is drawn
+        i = _id(x)
+        if i in custom:
+            return i
+        if i in redirect:
+            return redirect[i] or "signpost"
+        return canon(x)
     cast = {}
     for l in d.cast[:8]:
         i = _id(l.id)
@@ -569,8 +595,8 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
         i = _id(s.id)
         if not i:
             continue
-        dress = [{"item": canon(x.item), "x": round(_num(x.x, 0, 100, 50), 1), "d": int(_num(x.d, 0, 2, 1)), "s": round(_num(x.s, 0.3, 3, 1), 2)}
-                 for x in s.dress[:10] if canon(x.item) in known]
+        dress = [{"item": res(x.item), "x": round(_num(x.x, 0, 100, 50), 1), "d": int(_num(x.d, 0, 2, 1)), "s": round(_num(x.s, 0.3, 3, 1), 2)}
+                 for x in s.dress[:10] if res(x.item) in known]
         sets[i] = {"kind": _pick(s.kind, SET_KINDS, "field"), "time": _pick(s.time, TIMES, "day"), "sign": re.sub(r"[^A-Za-z0-9 !?.,'&-]", "", s.sign)[:14].upper(),
                    "deck": bool(s.deck), "dress": dress}
     if not sets:
@@ -642,15 +668,16 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
                     beats.append(beat)
             sh["actors"].append({"who": who, "x0": round(_num(a.x0, -20, 120, 40), 1), "x1": round(_num(a.x1, -20, 120, a.x0), 1), "d": int(_num(a.d, 0, 2, 1)),
                                  "face": _pick(a.face, ["l", "r"], ""), "mood": _pick(a.mood, MOODS, "neutral"), "arms": arm, "legs": _pick(a.legs, ["stand", "sit", "walk", "run", "dance"], "stand"),
-                                 "talk": bool(a.talk), "held": {"r": canon(a.held)} if canon(a.held) in known else {}, "beats": sorted(beats, key=lambda b: b["t"])})
+                                 "talk": bool(a.talk), "held": {"r": res(a.held)} if res(a.held) in known else {}, "beats": sorted(beats, key=lambda b: b["t"])})
         for p in sd.props[:8]:
-            nm = canon(p.name)
+            nm = res(p.name)
             if nm not in known:
                 warns.append(f"shot {k + 1}: unknown object '{p.name}' dropped")
                 continue
             t0 = tm.find(p.word, t, end) if p.word else None
             sh["props"].append({"name": nm, "x": round(_num(p.x, 0, 100, 50), 1), "d": int(_num(p.d, 0, 2, 1)), "s": round(_num(p.s, 0.2, 4, 1), 2), "t0": round(t0 if t0 is not None else t, 3),
-                                "move": safe_move(nm, _pick(p.move, MOVES, "pop")), "c": _hex(p.c, "") or "", "text": re.sub(r"[^A-Za-z0-9 !?.,'$%:/&-]", "", p.text)[:20]})
+                                "move": safe_move(nm, _pick(p.move, MOVES, "pop")), "c": _hex(p.c, "") or "",
+                                "text": (_id(p.name).replace("_", " ").upper()[:12] if redirect.get(_id(p.name)) == "" else re.sub(r"[^A-Za-z0-9 !?.,'$%:/&-]", "", p.text)[:20])})
         for c in sd.callouts[:2]:
             txt = re.sub(r"\s+", " ", re.sub(r"[<>]", "", c.text)).strip()[:26]
             if txt:
@@ -683,7 +710,7 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
 
     # ---- the host: intro and outro ----
     hero_shots = []
-    prop = canon(d.intro_prop)
+    prop = res(d.intro_prop)
     prop = prop if prop in known else "scroll"
     poses = [("happy", "present", "full", "push_in", 30), ("smug", "point", "medium", "drift", 32), ("think", "chin", "medium", "push_in", 34)]
     first_end = tm.start(1) if n > 1 else tm.dur
@@ -807,6 +834,7 @@ OBJECTS (built in): {', '.join(PROPS + sorted(EXTRA_PROPS))}.
 CUSTOM OBJECTS: for the story's own special things that are not in that list (an invention, a machine, a document) design them in `custom_props`:
 name, span (width in px, 150-500) and parts of plain shapes in a 100x100 box (x -50..50 left to right, y 0..100 from the ground up):
 rect/circle/ellipse (x, y = centre, w, h), poly/line (pts = [[x,y],...]), text (text, h = size). 6-14 parts, 2-4 colours, a recognisable silhouette.
+BEFORE YOU DRAW: look at the object list. If ANY object in it can stand for yours, use it (a 'dancing shoe' is `shoe`, a biplane is `airplane`, any temple or cathedral is `church`): the objects of the list are drawn well and yours will not be. Draw a custom object ONLY when nothing in the list is even close, and never more than 2 in a film.
 HOW TO DRAW ONE: the object seen from the side, ONE big body shape first (poly or rect), then 4-8 details on it (straps, laces, windows, handles, a dark shadow part under it); never loose ovals. A viewer must name it in one second: a shoe = a poly sole + a poly upper + a rect heel + two small laces lines + a dark ellipse opening. If it cannot be drawn recognisably (an idea, a disease, a theory) use a built-in object or question_mark instead.
 Then use the name in `props` or `intro_prop`.
 SHOTS: at least one per story line, in order (a line longer than 3 s gets two: the second has `word` = the first spoken word of its second half).
