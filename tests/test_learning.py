@@ -1,3 +1,4 @@
+
 from shorts_agent import analytics as A
 from shorts_agent import hooks
 from shorts_agent import script_agent as S
@@ -24,11 +25,12 @@ def test_the_better_video_scores_higher():
     assert rows[1]["perf"] > rows[2]["perf"] > rows[0]["perf"]
 
 
-def test_insights_find_the_better_kind():
+def test_insights_find_the_better_kind_but_with_so_few_videos_it_stays_low():
     rows = [row(i, 80, 900, kind="hoax") for i in range(4)] + [row(i + 10, 30, 100, kind="vanished") for i in range(4)]
     A.with_perf(rows)
-    f = [x for x in A.insights(rows)["findings"] if x["key"] == "kind"]
-    assert f and f[0]["best"] == "hoax" and f[0]["worst"] == "vanished"
+    f = [x for x in A.insights(rows)["findings"] if x["dim"] == "kind"]
+    assert f and f[0]["value"] == "hoax" and f[0]["direction"] == "better"
+    assert f[0]["confidence"] == "LOW"          # 4 against 4 videos is a hint to keep testing, never a rule
 
 
 def test_no_learning_before_enough_videos(monkeypatch):

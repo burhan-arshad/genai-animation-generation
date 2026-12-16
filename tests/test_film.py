@@ -1,3 +1,4 @@
+
 import re
 from pathlib import Path
 
@@ -210,3 +211,32 @@ def test_the_extra_objects_follow_the_blueprint_rules():
             assert p["shape"] in F.SHAPES and re.fullmatch(r"#[0-9a-fA-F]{6}", p["color"])
             assert -60 <= p["x"] <= 60 and -10 <= p["y"] <= 160
             assert p["shape"] != "poly" or len(p["pts"]) >= 3
+
+
+
+# ---- the generation strategy reaches the film ----
+def test_the_strategy_shortens_the_host_intro():
+    tm = timing()
+    free, _, _ = F.build(good_draft(), tm)
+    short, problems, _ = F.build(good_draft(), tm, strategy={"knobs": {"intro_lines_max": 1}})
+    lead = lambda st: next(i for i, s in enumerate(st["shots"]) if s["set"] != "study")
+    assert lead(free) == 2 and lead(short) == 1 and problems == []       # the story pictures start one line earlier
+    assert F.story_measures(short)["leading_host_shots"] == 1 and F.story_measures(short)["story_starts_at_s"] < F.story_measures(free)["story_starts_at_s"]
+
+
+def test_without_a_strategy_nothing_changes():
+    tm = timing()
+    a, _, _ = F.build(good_draft(), tm)
+    b, _, _ = F.build(good_draft(), tm, strategy={"knobs": {}})
+    assert a == b
+
+
+def test_fast_cuts_split_the_long_shots_of_a_slow_story():
+    tm = timing(n=12, each=6.0)                                           # every line is 6 s: slow
+    slow, _, _ = F.build(good_draft(), tm)
+    fast, _, warns = F.build(good_draft(), tm, strategy={"knobs": {"target_shot_s": 3.0, "max_shot_s": 3.6}})
+    body = lambda st: [s for s in st["shots"] if s["set"] != "study"]
+    assert max(s["end"] - s["at"] for s in body(slow)) > 5 and max(s["end"] - s["at"] for s in body(fast)) <= 3.6 + 0.01
+    assert len(fast["shots"]) > len(slow["shots"]) and any("pacing:" in w for w in warns)
+    assert [s["id"] for s in fast["shots"]] == [f"S{i + 1:02d}" for i in range(len(fast["shots"]))]
+    assert all(a["end"] <= b["at"] + 1e-6 for a, b in zip(fast["shots"], fast["shots"][1:]))

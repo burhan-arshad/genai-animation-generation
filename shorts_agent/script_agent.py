@@ -1,3 +1,4 @@
+
 """Research-first writer: topic -> Wikipedia evidence -> script written ONLY from that evidence."""
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel
 from . import brand, hooks, niche, store, styles
 from .config import REPO, SKILL_DIR
 from .llm import generate_structured
+from .layout_guard import cut_words
 from .retrieval import wikipedia_facts
 from .schemas import Line, ScriptDraft, check_script, repair_caps, repair_numbers, speak_numbers, to_script_json
 
@@ -59,7 +61,7 @@ Write 6 different hooks. For each:
 Strong hooks sound like: 'The table was set. The coffee was still warm. The ship was empty.' / 'A man paid for a giant. The giant was made of gypsum.' / 'Nobody saw the painting leave. It was gone by morning.'"""
 
 
-def pick_hook(topic: str, items: list[dict]):
+def pick_hook(topic: str, items: list[dict], max_words: int = 0, extra: str = ""):
     """A separate step for the first two lines: 6 candidates, kept only when the evidence states them, the strongest by hooks.score_hook."""
     if os.getenv("HOOK_AGENT", "1") == "0":
         return None
@@ -73,11 +75,11 @@ def pick_hook(topic: str, items: list[dict]):
         pass
     try:
         out = generate_structured(f"Topic: {topic}\n\nEVIDENCE:\n{listing}\nWrite the hooks.", HookList,
-                                  system=HOOK_SYSTEM + (("\n" + learned) if learned else ""), temperature=0.9, task="hook")
+                                  system=HOOK_SYSTEM + (("\n" + learned) if learned else "") + (("\n" + extra) if extra else ""), temperature=0.9, task="hook")
     except Exception as e:
         print(f"[hook] the hook step failed ({type(e).__name__}): the script writer opens the video itself")
         return None
-    best, best_s = None, -99
+    best, best_s, short, short_s = None, -99, None, -99                  # short = the best one within the strategy's word limit (an experiment may ask for 8 words or fewer)
     for h in out.hooks:
         h.line0, h.line1 = speak_numbers(h.line0).strip(), speak_numbers(h.line1).strip()
         h.evidence = [e for e in h.evidence if e in ev]
@@ -89,6 +91,13 @@ def pick_hook(topic: str, items: list[dict]):
         s = hooks.score_hook(h.line0, h.line1)
         if s > best_s:
             best, best_s = h, s
+        if max_words and len(h.line0.split()) <= max_words and s > short_s:
+            short, short_s = h, s
+    if max_words:
+        if short is not None:
+            best, best_s = short, short_s
+        elif best is not None:
+            print(f"[hook] no candidate has {max_words} words or fewer: the best one is used")
     print(f"[hook] {len(out.hooks)} candidates" + (f", chosen (score {best_s}): {best.line0} / {best.line1}" if best else ": none usable, the writer opens the video itself"))
     return best
 
@@ -259,13 +268,29 @@ def generate(topic: str, project: Path) -> None:
         raise RuntimeError("Research found too little evidence: try a more specific, well-known topic.")
     job_id = hooks.job_id_of(project)
     recent_h, recent_e = store.recent_hooks()
+    strat, weights = None, None
     try:
-        from . import analytics
-        weights = analytics.weights()
-    except Exception:
-        weights = None
+        from . import analytics, learning
+        rows = analytics.dataset()
+        strat = learning.job_strategy(job_id, rows, kind=analytics.kind_of(topic), hook_keys=list(hooks.HOOKS), end_keys=list(hooks.ENDINGS))
+        weights = strat["weights"] if analytics._ready(rows) else None
+        ex = strat.get("experiment")
+        print(f"[learning] strategy for job {job_id}: " + (f"experiment {ex['id']} ({ex['var']}) arm '{ex['arm']}'; " if ex else "no experiment; ")
+              + ", ".join(f"{d['knob']}={d['value']} ({d['source']})" for d in strat["decisions"] if d["source"] != "default") if strat["decisions"] else "")
+    except Exception as e:                                  # learning must never stop a video: the old behaviour is the fallback
+        print(f"[learning] strategy skipped ({type(e).__name__}: {e})")
+        try:
+            from . import analytics
+            weights = analytics.weights()
+        except Exception:
+            weights = None
+    knobs = (strat or {}).get("knobs") or {}
     plan = hooks.pick(recent_h, recent_e, seed=job_id or len(topic), weights=weights)
-    hook = pick_hook(topic, items)
+    try:
+        from . import learning as _L
+        hook = pick_hook(topic, items, max_words=int(knobs.get("hook_max_words", 12)) if knobs.get("hook_max_words", 12) < 12 else 0, extra=_L.strategy_text(knobs, "hook"))
+    except TypeError:
+        hook = pick_hook(topic, items)
     if hook:
         plan = ("", plan[1])
     print(f"[hook] formula: {plan[0]} / ending: {plan[1]} (recent: {recent_h[:4]})")
@@ -282,9 +307,18 @@ def generate(topic: str, project: Path) -> None:
     sj = to_script_json(draft, st, music)
     hook_type = "agent" if hook else (r.hook_type if r.hook_type in hooks.HOOKS else plan[0])
     end_type = r.end_type if r.end_type in hooks.ENDINGS else plan[1]
-    sj["hook"] = {"type": hook_type, "text": re.sub(r"\s+", " ", r.hook_text).strip()[:30].upper(), "end_type": end_type,
-                  "end_question": re.sub(r"\s+", " ", r.end_question).strip()[:26].upper(), "candidates": [c[:140] for c in r.hook_candidates[:3]]}
+    sj["hook"] = {"type": hook_type, "text": cut_words(r.hook_text, 30).upper(), "end_type": end_type,
+                  "end_question": cut_words(r.end_question, 26).upper(), "candidates": [c[:140] for c in r.hook_candidates[:3]]}
     (project / "script.json").write_text(json.dumps(sj, indent=2, ensure_ascii=False), encoding="utf-8")
+    if strat:                                               # stored with the video: the storyboard reads it, and so can you, later
+        (project / "strategy.json").write_text(json.dumps(strat, indent=2, ensure_ascii=False), encoding="utf-8")
+        try:
+            from . import learning
+            n_words = len(str(sj["hook"].get("text", "")).split())
+            learning.record_applied(job_id, "script", {"hook_type": hook_type, "end_type": end_type, "hook_words": len(draft.lines[0].text.split()) if getattr(draft, "lines", None) else None,
+                                                       "hook_max_words": knobs.get("hook_max_words")})
+        except Exception:
+            pass
     if job_id:
         try:
             store.set_job(job_id, hook_type=hook_type, end_type=end_type)
@@ -306,3 +340,4 @@ if __name__ == "__main__":
         styles.set_active(a.style)
     generate(a.topic, a.project)
     print("Wrote", a.project / "script.json", "and research.json")
+

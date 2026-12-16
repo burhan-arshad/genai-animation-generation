@@ -1,3 +1,4 @@
+
 """Ready-made objects for the film engine: drawn by hand from plain shapes, so the AI never has to design them (a drawing by the AI is the main source of strange objects).
 
 Every object is a blueprint the engine already understands: parts (rect, ellipse, circle, poly) in a box about 100 units high, x = 0 in the middle, y = 0 at the foot.
@@ -30,8 +31,8 @@ def top(parts: list[dict]) -> float:
     """The highest point of a drawing (y goes up from 0 at the foot)."""
     t = 0.0
     for q in parts:
-        if q["shape"] == "poly":
-            t = max(t, max(y for _, y in q["pts"]))
+        if q["shape"] in ("poly", "line"):
+            t = max(t, max(y for _, y in q["pts"]) + (q["w"] / 2 if q["shape"] == "line" else 0))
         else:
             t = max(t, q["y"] + (max(q["w"], q["h"]) / 2 if q.get("rot") else q["h"] / 2))
     return t
@@ -40,8 +41,8 @@ def top(parts: list[dict]) -> float:
 def half_width(parts: list[dict]) -> float:
     w = 0.0
     for q in parts:
-        if q["shape"] == "poly":
-            w = max(w, max(abs(x) for x, _ in q["pts"]))
+        if q["shape"] in ("poly", "line"):
+            w = max(w, max(abs(x) for x, _ in q["pts"]) + (q["w"] / 2 if q["shape"] == "line" else 0))
         else:
             w = max(w, abs(q["x"]) + (max(q["w"], q["h"]) if q.get("rot") else q["w"]) / 2)
     return w
@@ -54,6 +55,8 @@ def normalize(bp: dict) -> dict:
     for q in bp["parts"]:
         for k in ("x", "y", "w", "h"):
             q[k] = round(q[k] * f, 2)
+        if q["shape"] == "text":
+            q["w"] = q["h"]
         q["pts"] = [[round(x * f, 2), round(y * f, 2)] for x, y in q["pts"]]
     bp["span"] = round(100 / f)
     return bp
@@ -136,3 +139,4 @@ _RAW: dict[str, list[dict]] = {
 }
 
 NEW_PROPS: dict[str, dict] = {n: normalize({"name": n, "span": 100, "parts": parts}) for n, parts in _RAW.items()}
+

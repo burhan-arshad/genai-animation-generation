@@ -1,3 +1,4 @@
+
 // Props: every object is drawn flat, standing on the origin (base centre), y up = negative. Size at scale 1: a person is 520 px tall.
 // drawProp(g, name, o) -> true when the prop exists. o = { t: seconds since it appeared, c: main colour, text }.
 // A custom prop designed for one story (a blueprint of plain shapes, never code) is drawn by drawBlueprint().
@@ -76,7 +77,34 @@ export const P = {
   mound(g, o) { g.beginPath(); g.moveTo(-170, 0); g.quadraticCurveTo(0, -120, 170, 0); g.closePath(); g.fillStyle = '#8C5A3A'; g.fill(); g.beginPath(); g.moveTo(-120, 0); g.quadraticCurveTo(-20, -70, 60, -50); g.quadraticCurveTo(10, -30, 20, 0); g.fillStyle = '#A8734A'; g.fill(); },
   // ---- transport ----
   wagon(g, o) { rr(g, -170, -150, 340, 90, 8); g.fillStyle = o.c || WOOD; g.fill(); [-110, 110].forEach((x) => { circ(g, x, -48, 52, WOOD_D); circ(g, x, -48, 40, CREAM); circ(g, x, -48, 8, WOOD_D); for (let i = 0; i < 6; i++) { const a = (i * TAU) / 6 + (o.t || 0) * 2; limb(g, [[x, -48], [x + Math.cos(a) * 40, -48 + Math.sin(a) * 40]], WOOD_D, 5); } }); },
-  ship(g, o) { const t = o.t || 0; g.save(); g.rotate(Math.sin(t * 1.4) * 0.03); poly(g, [[-260, -60], [260, -60], [210, 20], [-210, 20]], WOOD_D); rr(g, -258, -76, 516, 22, 4); g.fillStyle = WOOD; g.fill(); limb(g, [[0, -76], [0, -420]], WOOD_L, 12); poly(g, [[8, -400], [200, -250], [8, -110]], CREAM); poly(g, [[-8, -360], [-170, -230], [-8, -120]], shade(CREAM, 0.9)); poly(g, [[0, -420], [60, -440], [0, -460]], RED); g.restore(); },
+  ship(g, o) {   // a three-masted sailing ship: square sails on three masts, a jib, flags, a hull with a stripe and portholes. The deck (where people stand) is at y = -60, width 520
+    const t = o.t || 0, sw = Math.sin(t * 1.9) * 5, SAIL = CREAM, SAIL_D = shade(CREAM, 0.84), SAIL_S = shade(CREAM, 0.7);
+    g.save(); g.rotate(Math.sin(t * 1.4) * 0.03);
+    const masts = [[-132, -372, 0.92], [0, -448, 1.1], [128, -344, 0.84]];
+    limb(g, [[-4, -72], [-4, -448]], WOOD_D, 11);                                           // the middle mast is drawn first, the sails in front of it
+    masts.forEach(([x, T]) => { if (x) limb(g, [[x, -72], [x, T]], WOOD_D, 10); });
+    const sail = (x, y0, y1, w, k) => {                                                       // a square sail on a yard, bellying in the wind
+      g.beginPath(); g.moveTo(x - w, y0); g.lineTo(x + w, y0); g.quadraticCurveTo(x + w + 12 + sw, (y0 + y1) / 2, x + w - 6, y1); g.quadraticCurveTo(x + sw * 0.4, y1 + 16, x - w + 6, y1);
+      g.quadraticCurveTo(x - w - 12 + sw, (y0 + y1) / 2, x - w, y0); g.closePath(); g.fillStyle = k; g.fill();
+      g.strokeStyle = SAIL_S; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y0 + 4); g.quadraticCurveTo(x + sw * 0.5, (y0 + y1) / 2, x, y1 + 8); g.stroke();
+      limb(g, [[x - w - 8, y0], [x + w + 8, y0]], WOOD_D, 7);
+    };
+    masts.forEach(([x, T, k], i) => {
+      const H = -T - 76, y0 = T + 38, y1 = T + 38 + H * 0.3, y2 = y1 + 16, y3 = y2 + H * 0.36;
+      sail(x, y0, y1, 54 * k, i === 1 ? SAIL : SAIL_D); sail(x, y2, y3, 76 * k, i === 1 ? SAIL : SAIL_D);
+      poly(g, [[x, T - 4], [x + 46, T + 10 + sw * 0.4], [x, T + 24]], i === 1 ? RED : TEAL);   // the pennant
+    });
+    poly(g, [[134, -336], [258, -108], [134, -98]], SAIL_D);                                 // the jib, to the bowsprit
+    limb(g, [[210, -78], [262, -112]], WOOD_D, 9);
+    g.strokeStyle = 'rgba(60,40,30,.55)'; g.lineWidth = 2;                                    // rigging
+    [[[-132, -372], [-250, -78]], [[0, -448], [-132, -372]], [[0, -448], [128, -344]], [[128, -344], [240, -90]]].forEach(([a, b]) => { g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); });
+    poly(g, [[-262, -78], [262, -92], [262, -62], [-262, -62]], WOOD);                       // rail and upper planks
+    poly(g, [[-262, -62], [262, -62], [236, 14], [192, 26], [-192, 26], [-236, 14]], WOOD_D);  // the hull
+    poly(g, [[-262, -62], [262, -62], [258, -46], [-258, -46]], WOOD_L);                      // the gold stripe
+    for (let x = -168; x <= 168; x += 56) { circ(g, x, -24, 11, '#F1D9A0'); circ(g, x, -24, 7.5, '#2B2038'); }   // portholes
+    poly(g, [[-232, 6], [232, 6], [214, 20], [190, 26], [-190, 26], [-214, 20]], '#4A2E1A');   // the keel band
+    g.restore();
+  },
   train(g, o) { const t = o.t || 0; rr(g, -240, -190, 330, 150, 10); g.fillStyle = o.c || '#2B3A55'; g.fill(); rr(g, 90, -250, 130, 210, 8); g.fillStyle = shade(o.c || '#2B3A55', 1.25); g.fill(); rr(g, 110, -230, 90, 70, 6); g.fillStyle = '#FFE9A8'; g.fill(); rr(g, -240, -250, 60, 70, 6); g.fillStyle = '#2B1A10'; g.fill(); [-170, -60, 50, 160].forEach((x, i) => { circ(g, x, -34, 38, '#2B1A10'); circ(g, x, -34, 8, GOLD); limb(g, [[x, -34], [x + Math.cos(t * 6 + i) * 20, -34 + Math.sin(t * 6 + i) * 20]], GOLD, 4); }); poly(g, [[220, -40], [260, -10], [220, -10]], GOLD); },
   rails(g, o) { g.fillStyle = WOOD_D; for (let x = -360; x <= 360; x += 60) g.fillRect(x - 9, -16, 18, 32); g.fillStyle = '#8C8F99'; g.fillRect(-380, -10, 760, 8); },
   // ---- events ----
@@ -145,7 +173,8 @@ function bake(bw, bh, m, r, paint) {
 function finished(g, name, o, custom, paint) {
   const M = g.getTransform && g.getTransform(), cv = g.canvas;
   if (!M || !cv || FLAT.has(name) || (typeof OffscreenCanvas === 'undefined' && typeof document === 'undefined')) { paint(g); return; }
-  const [pw, ph] = propSize(name, custom), bx0 = -pw * 0.66, bx1 = pw * 0.66, by0 = -ph * 1.12, by1 = ph * 0.16;
+  const [pw, ph0] = propSize(name, custom), ph = custom[name] ? (custom[name].span || 300) * 0.98 : ph0;     // a blueprint is as high as its span (propSize says 0.8 of it, for framing): the sprite box must hold all of it, or the top of tall objects is cut off
+  const bx0 = -pw * 0.66, bx1 = pw * 0.66, by0 = -ph * 1.12, by1 = ph * 0.16;
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const x of [bx0, bx1]) for (const y of [by0, by1]) { const X = M.a * x + M.c * y + M.e, Y = M.b * x + M.d * y + M.f; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
   if (!isFinite(x0 + x1 + y0 + y1) || x1 < -40 || y1 < -40 || x0 > cv.width + 40 || y0 > cv.height + 40) return;       // not on the picture
@@ -182,4 +211,5 @@ export function drawProp(g, name, o = {}, custom = {}) {
   if (P[name]) { finished(g, name, o, custom, (c) => { c.save(); P[name](c, o); c.restore(); }); return true; }
   return false;
 }
+
 

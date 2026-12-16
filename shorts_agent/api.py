@@ -1,3 +1,4 @@
+
 """FastAPI dashboard + control API. Settings, niches, brand, YouTube and the daily automation are managed from the web UI.
 Local by default (127.0.0.1). To expose it online set HOST=0.0.0.0 AND DASHBOARD_PASSWORD in .env (and put HTTPS in front)."""
 from __future__ import annotations
@@ -559,7 +560,13 @@ def analytics_get():
     os.environ.update(autopilot.env_overrides())          # the settings of the Assistant tab apply here too
     try:
         rows = analytics.dataset()
-        return {"rows": rows, "retention": analytics.retention_rows(rows), "insights": analytics.insights(rows),
+        rr = analytics.retention_rows(rows)
+        try:
+            from . import learning
+            learned = learning.report(rows, rr)              # what was learned, how sure, which experiments run, which strategies were applied
+        except Exception as e:
+            learned = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+        return {"rows": rows, "retention": rr, "insights": analytics.insights(rows), "learning": learned,
                 "hints": {k: analytics.hints(k, rows) for k in ("topic", "hook", "storyboard")}}
     except Exception as e:
         raise HTTPException(400, f"{type(e).__name__}: {str(e)[:250]}")
@@ -729,3 +736,4 @@ if __name__ == "__main__":
     if host not in ("127.0.0.1", "localhost") and not os.getenv("DASHBOARD_PASSWORD"):
         raise SystemExit("Set DASHBOARD_PASSWORD in .env before exposing the dashboard (HOST is not local).")
     uvicorn.run(app, host=host, port=int(os.getenv("PORT", "8000")))
+

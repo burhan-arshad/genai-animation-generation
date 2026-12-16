@@ -1,3 +1,4 @@
+
 # Film: history stories as a short film, 9:16
 
 Flat vector people and places, drawn by code (2D canvas, no GPU, no three.js). Every scene is a layered set with parallax, the camera moves in
@@ -32,3 +33,13 @@ prop = `{ name, x, d, s, t0, move, c, text }`. Stage x runs 0..100, depth d 0 (b
 ## 4. QA
 `node tools/capture.mjs sheet review/all.jpg 1 10` and read the sheet: every shot must show the thing its line talks about; nothing may cover a face
 (callouts sit at y 210-700); people stay inside the frame. Rendering is cheap: a full film draws in about a minute.
+`node tools/layout_audit.mjs` finds the same problems without drawing a pixel (people cut by the frame, a face under the captions, people on top of each other, text over a face or over other text) and exits 1 if there are any.
+Layout rules the engine keeps by itself: callouts are moved off faces and off each other (`planCallouts` in film.js, geometry in `core/layout.js`), a camera move never pushes the people out of the frame, and a crane in a close-up cannot drop the face under the captions.
+`shorts_agent/layout_guard.py` repairs the story data: at most 3 people per shot, 17 stage-percent apart and inside x 16..84, people stand on the ship's deck (`dy`) on a sea set, big scenery at depth 0, a hook is never cut inside a word.
+
+## Seeing the objects (no guessing)
+`python tools/dump_props.py` writes the object blueprints; serve `engine/styles/film/example` (`python -m http.server`) and open `tools/prop_gallery.html?kind=builtin&page=0` or `?kind=extra&page=2`: every ready-made object, drawn by the real engine.
+`shorts_agent/objectlib2.py` holds objects a mystery channel needs (iceberg, sled, cairn, anchor, helm, whale, submarine, cannon, safe, typewriter, handcuffs, microphone, passport, backpack, dice, trophy, ouija, crystal ball, balloon, blimp, igloo, camp tent).
+The ship is a three-masted sailing ship; with people on it the layout guard makes it big (1.6x) and the crew smaller (0.8x). An object whose name is not in the library is never turned into a similar-looking one (`lock` was a clock): it becomes a drawn custom object or a labelled sign.
+Blueprint objects used to lose the top of their drawing (the sprite box was 0.8 of their height): fixed in `props.js` (`finished`).
+

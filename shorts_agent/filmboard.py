@@ -1,3 +1,4 @@
+
 """Film storyboard: the LLM directs a cinematic short (cast, sets, objects, shots with acting) as plain data; this module checks it,
 resolves every spoken word to a time, adds the host's intro and outro, and writes data/story.json for the 'film' engine.
 build_shots / sync_overlay / contact_sheet are the entry points used by pipeline.py and preview.py; a niche whose engine is not 'film'
@@ -8,11 +9,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 from pydantic import BaseModel
 
-from . import brand, styles
+from . import brand, layout_guard, learning, pacing, styles
 from .config import SKILL_DIR
 from .director import Timing
 from .gemini_voice import MOOD_FOR, load_plan
@@ -190,8 +192,9 @@ def _normalize(bp: dict) -> None:
     bp["span"] = round(top / 0.98)
 
 
-from . import objectlib, objects
+from . import objectlib, objectlib2, objects
 EXTRA_PROPS.update(objectlib.NEW_PROPS)                 # 38 more objects, drawn by hand (objectlib.py)
+EXTRA_PROPS.update(objectlib2.NEW_PROPS)                # 22 more: iceberg, sled, anchor, submarine, safe, typewriter... (objectlib2.py)
 for _n in ("skull", "newspaper", "radio", "phone", "camera", "gravestone", "hat", "mask", "diary", "pocketwatch", "microscope"):
     _normalize(EXTRA_PROPS[_n])
 ALIAS = {"boat": "lifeboat", "rowboat": "lifeboat", "dinghy": "lifeboat", "lamp_lit": "lantern", "treasure": "chest", "treasure_chest": "chest",
@@ -249,10 +252,11 @@ def vary_staging(shots: list[dict]) -> int:
     return changed
 
 
-def polish(shots: list[dict], sets: dict, key_prop: str, label: str) -> list[str]:
+def polish(shots: list[dict], sets: dict, key_prop: str, label: str, knobs: dict | None = None) -> list[str]:
     """The quality notes are repaired in code (an object in every shot, people, acting, camera variety, moving objects, a callout)
     instead of sending the whole story back to the AI: a retry costs minutes and thousands of tokens."""
     notes: list[str] = []
+    k_ = {**learning.DEFAULT_KNOBS, **(knobs or {})}
     n = len(shots)
     if not n:
         return notes
@@ -300,15 +304,17 @@ def polish(shots: list[dict], sets: dict, key_prop: str, label: str) -> list[str
             break
         s["framing"] = FRAME_CYCLE[i % 3]
     close = [s for s in shots if s["framing"] in ("close", "extreme_close")]
-    for s in close[int(0.3 * n):]:
+    for s in close[int(k_["closeup_max_share"] * n):]:
         s["framing"] = "medium"
+    if k_["closeup_min_share"] and pacing.enforce_closeups(shots, k_["closeup_min_share"], k_["closeup_max_share"]):
+        notes.append(f"close-ups raised to at least {round(k_['closeup_min_share'] * 100)}% of the shots (strategy)")
     for a, b in zip(shots, shots[1:]):
         if (a["set"], a["framing"], a["camera"]) == (b["set"], b["framing"], b["camera"]):
             b["camera"] = next(c for c in CAM_CYCLE if c != a["camera"])
-    if {s["camera"] for s in shots} != cams0 or {s["framing"] for s in shots} != fr0 or len(close) > int(0.3 * n):
+    if {s["camera"] for s in shots} != cams0 or {s["framing"] for s in shots} != fr0 or len(close) > int(k_["closeup_max_share"] * n):
         notes.append("camera moves and framings were varied")
     moving = [p for s in shots for p in s["props"] if p["move"] not in ("pop", "none")]
-    need, k = max(2, min(4, n // 4)), 0
+    need, k = max(2, min(4, n // 4), int(k_["min_moving"])), 0
     for s in shots:
         for p in s["props"]:
             if len(moving) >= need:
@@ -320,7 +326,7 @@ def polish(shots: list[dict], sets: dict, key_prop: str, label: str) -> list[str
     if k:
         notes.append(f"{k} object(s) got a motion")
     if label and not any(s["callouts"] for s in shots):
-        shots[0]["callouts"].append({"text": re.sub(r"\s+", " ", label).strip()[:26], "t": round(shots[0]["at"] + 0.5, 3), "style": "label", "dur": 2.4})
+        shots[0]["callouts"].append({"text": layout_guard.cut_words(label, 26), "t": round(shots[0]["at"] + 0.5, 3), "style": "label", "dur": 2.4})
         notes.append("a callout was added")
     return notes
 SPIN_OK = {"coin", "coins"}
@@ -544,14 +550,15 @@ def split_title(title: str) -> str:
 
 # ───────────── draft -> story.json ─────────────
 def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = None, appear: str = "first_last", plan: dict | None = None,
-          cold: float = 0.0, loop: bool = False) -> tuple[dict, list[str], list[str]]:
+          cold: float = 0.0, loop: bool = False, strategy: dict | None = None) -> tuple[dict, list[str], list[str]]:
     """hook = script.json "hook" (on-screen hook text and end question); appear = brand.json host setting; plan = the narrator's emotion per line;
     cold = seconds of cold open before the host appears; loop = repeat the opening picture in the last second."""
     problems: list[str] = []
     warns: list[str] = []
     hook, plan = hook or {}, plan or {}
+    knobs = {**learning.DEFAULT_KNOBS, **((strategy or {}).get("knobs") or {})}      # the generation strategy of this video (learning.py); defaults when there is none
     n = len(tm.lines)
-    intro = int(_num(d.intro_lines, 1, 3, 2))
+    intro = max(1, min(int(_num(d.intro_lines, 1, 3, 2)), int(knobs["intro_lines_max"])))   # the host speaks at most this many lines before the story pictures start
     outro = int(_num(d.outro_lines, 1, 2, 1))
     if appear == "none":
         intro = outro = 0
@@ -561,8 +568,8 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
         intro, outro = (1, 1) if appear == "first_last" else (1 if appear == "first" else 0, 0)
     loop_s = 1.0 if (loop and appear != "none" and tm.dur > 12) else 0.0
     mood_of = lambda i, default: MOOD_FOR.get((plan.get(i) or {}).get("emotion", ""), default)
-    hook_text = re.sub(r"\s+", " ", str(hook.get("text") or "")).strip()[:30] or re.sub(r"[^A-Za-z0-9 ?!'-]", "", d.title).upper()[:28]
-    end_q = re.sub(r"\s+", " ", str(hook.get("end_question") or "")).strip()[:26]
+    hook_text = layout_guard.cut_words(hook.get("text"), 30) or layout_guard.cut_words(re.sub(r"[^A-Za-z0-9 ?!'-]", "", d.title).upper(), 28)   # cut at a word, never inside one
+    end_q = layout_guard.cut_words(hook.get("end_question"), 26)
 
     custom: dict[str, dict] = {}
     redirect: dict[str, str] = {}                       # a drawing by the AI that looked wrong -> the drawn object that is used instead ('' = a sign with its name)
@@ -679,7 +686,7 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
                                 "move": safe_move(nm, _pick(p.move, MOVES, "pop")), "c": _hex(p.c, "") or "",
                                 "text": (_id(p.name).replace("_", " ").upper()[:12] if redirect.get(_id(p.name)) == "" else re.sub(r"[^A-Za-z0-9 !?.,'$%:/&-]", "", p.text)[:20])})
         for c in sd.callouts[:2]:
-            txt = re.sub(r"\s+", " ", re.sub(r"[<>]", "", c.text)).strip()[:26]
+            txt = layout_guard.cut_words(re.sub(r"[<>]", "", c.text), 26)
             if txt:
                 ct = tm.find(c.word, t, end) if c.word else None
                 sh["callouts"].append({"text": txt, "t": round(ct if ct is not None else t + 0.3, 3), "style": _pick(c.style, STYLES_C, "label"), "dur": 2.4})
@@ -761,6 +768,8 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
     if outro_shots and shots:
         outro_shots[0]["transition"] = "fade"
 
+    for note in pacing.apply(shots, [tm.start(i) for i in range(n)], knobs):         # shot length and frozen cameras, steered by the strategy
+        warns.append(note)
     allshots = hero_shots + shots + outro_shots
     if loop_s and allshots:                                   # the last second repeats the opening picture: the video replays into itself
         allshots[-1]["end"] = round(tm.dur - loop_s, 3)
@@ -774,8 +783,14 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
         allshots[-1]["end"] = round(tm.dur, 3)
         if not any(sh_["at"] < 0 for sh_ in allshots):
             allshots[0]["at"] = 0.0
-    for note in polish(shots, sets, prop, (d.date or d.place).strip()):
+    for note in polish(shots, sets, prop, (d.date or d.place).strip(), knobs):
         warns.append(note)
+    # geometry repairs (people apart and inside the frame, on the ship's deck, objects off the people, a stamp that matches the story): see layout_guard.py
+    narration = " ".join(str(ln.get("text", "")) for ln in tm.lines)
+    for note in layout_guard.guard(allshots, sets, narration):
+        warns.append(note)
+    for left in layout_guard.audit(allshots):
+        warns.append("layout (not repaired): " + left)
     # ---- checks the LLM must pass ----
     body = [s for s in shots]
     if body:
@@ -790,8 +805,8 @@ def build(d: StoryDraft, tm: Timing, hero_ok: bool = True, hook: dict | None = N
             problems.append("Use at least 4 different camera moves.")
         if len({s["framing"] for s in body}) < 3:
             problems.append("Use at least 3 different framings.")
-        if sum(1 for s in body if s["framing"] in ("close", "extreme_close")) > 0.3 * len(body):
-            problems.append("At most 30% of the shots may be close-ups.")
+        if sum(1 for s in body if s["framing"] in ("close", "extreme_close")) > max(0.3, knobs["closeup_max_share"]) * len(body):
+            problems.append(f"At most {round(max(0.3, knobs['closeup_max_share']) * 100)}% of the shots may be close-ups.")
         for a, b in zip(body, body[1:]):
             if (a["set"], a["framing"], a["camera"]) == (b["set"], b["framing"], b["camera"]):
                 problems.append(f"Shots {a['id']} and {b['id']} repeat set + framing + camera move: change one of them.")
@@ -857,13 +872,19 @@ intro_prop = the ONE object that best shows the story (a built-in or custom obje
 title = the short title, place = "Cardiff, New York", date = "1869" (short, for the host's title card).
 Facts: show only what the narration says. Nothing graphic."""
 
+_KNOBS: dict = {}                                    # the strategy of the video being storyboarded (set by build_shots)
+
+
 def _learned_style() -> str:
+    out = ""
     try:
         from . import analytics
         h = analytics.hints("storyboard")
-        return ("\n" + h) if h else ""
+        out = ("\n" + h) if h else ""
     except Exception:
-        return ""
+        pass
+    t = learning.strategy_text({**learning.DEFAULT_KNOBS, **_KNOBS}, "storyboard")
+    return out + (("\nGENERATION STRATEGY for this video (follow it):\n" + t) if t else "")
 
 def system_text() -> str:
     """The director's brief with the channel's own host name and the niche's storyboard rules."""
@@ -1029,11 +1050,52 @@ def sync_overlay(project: Path, st: styles.Style) -> None:
     src = engine_dir(st)
     shutil.copytree(src / "src", project / "src", dirs_exist_ok=True)
     shutil.copy(src / "index.html", project / "index.html")
-    cap = src / "tools" / "capture.mjs"
-    if cap.exists():
-        (project / "tools").mkdir(exist_ok=True)
-        shutil.copy(cap, project / "tools" / "capture.mjs")
+    for tool in ("capture.mjs", "layout_audit.mjs"):
+        f = src / "tools" / tool
+        if f.exists():
+            (project / "tools").mkdir(exist_ok=True)
+            shutil.copy(f, project / "tools" / tool)
     brand.write_js(project)
+
+
+def story_measures(story: dict) -> dict:
+    """what the finished film is like, measured from story.json: the proof of what a strategy knob really did"""
+    allshots = story.get("shots", [])
+    body = [s for s in allshots if s.get("set") != "study"]
+    first = next((s for s in allshots if s.get("set") != "study"), None)
+    dur = [s["end"] - s["at"] for s in body]
+    close = sum(1 for s in body if s.get("framing") in ("close", "extreme_close"))
+    return {"story_starts_at_s": round(first["at"], 1) if first else None, "leading_host_shots": next((i for i, s in enumerate(allshots) if s.get("set") != "study"), 0),
+            "shots": len(allshots), "avg_shot_s": round(sum(dur) / len(dur), 2) if dur else None, "longest_shot_s": round(max(dur), 2) if dur else None,
+            "closeup_share": round(close / len(body), 2) if body else None,
+            "moving_objects": sum(1 for s in body for p in s.get("props", []) if p.get("move") not in (None, "", "pop", "none")),
+            "still_camera_over_limit": sum(1 for s in body if s.get("camera") == "static" and s["end"] - s["at"] > 1.5)}
+
+
+def record_strategy_applied(project: Path, story: dict) -> None:
+    """tells the learning memory what the storyboard really did with the strategy (never stops a video)"""
+    try:
+        learning.record_applied(hooks_job_id(project), "storyboard", story_measures(story))
+    except Exception as e:
+        print(f"[learning] storyboard measures not recorded ({type(e).__name__})")
+
+
+def hooks_job_id(project: Path):
+    from . import hooks
+    return hooks.job_id_of(project)
+
+
+def run_layout_audit(project: Path) -> str:
+    """Runs tools/layout_audit.mjs (no rendering, about a second) and returns its report; "" when node or the tool is missing.
+    It only informs: a layout note is logged next to the story, it never blocks a video."""
+    tool, node = project / "tools" / "layout_audit.mjs", shutil.which("node")
+    if not node or not tool.exists():
+        return ""
+    try:
+        p = subprocess.run([node, "tools/layout_audit.mjs"], cwd=project, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    except Exception as e:                                  # a missing tool must never stop a video
+        return f"layout audit could not run: {e}"
+    return (p.stdout or "") + (p.stderr or "")
 
 
 def contact_sheet(project: Path, story: dict, out: Path) -> None:
@@ -1071,7 +1133,14 @@ def build_shots(project: Path) -> None:
     except ValueError:
         appear = "first_last"
     hook, plan = script.get("hook") or {}, load_plan(project)
-    opts = {"hook": hook, "appear": appear, "plan": plan, "cold": float(os.getenv("FILM_COLD_OPEN") or 2), "loop": (os.getenv("FILM_LOOP") or "1") != "0"}
+    strategy = None
+    try:                                                 # written by script_agent: the decisions this video is made with
+        strategy = json.loads((project / "strategy.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    _KNOBS.clear()
+    _KNOBS.update((strategy or {}).get("knobs") or {})
+    opts = {"hook": hook, "appear": appear, "plan": plan, "cold": float(os.getenv("FILM_COLD_OPEN") or 2), "loop": (os.getenv("FILM_LOOP") or "1") != "0", "strategy": strategy}
     logs = project / "logs"
     logs.mkdir(exist_ok=True)
     base = build_prompt(script, tm, topic, year, plan, appear)
@@ -1099,13 +1168,19 @@ def build_shots(project: Path) -> None:
             ok, out = run_check(project)
             (logs / f"check_attempt{attempt}.txt").write_text(out, encoding="utf-8")
             print(f"[storyboard] render check {'OK' if ok else 'FAILED'}")
+            report = run_layout_audit(project)
+            if report.strip():
+                (logs / f"layout_attempt{attempt}.txt").write_text(report, encoding="utf-8")
+                print("[storyboard] " + report.strip().splitlines()[0])
             if ok:
                 (project / "story.json").write_text(json.dumps(story, indent=1, ensure_ascii=False), encoding="utf-8")
                 write_props_json(project, story)
                 write_metrics(project, story, attempt, False)
+                record_strategy_applied(project, story)
                 return
             problems = [f"The engine could not draw your story. Output (tail):\n{out[-1200:]}"]
         last = story if not last else last
         prompt = f"{base}\n\nYour previous story object:\n{draft.model_dump_json()}\n\nIt has these problems. Fix them and return the FULL corrected story object:\n- " + "\n- ".join(problems)
-        raise RuntimeError("The director could not deliver a clean story after retries:\n- " + "\n- ".join(problems))
+    raise RuntimeError("The director could not deliver a clean story after retries:\n- " + "\n- ".join(problems))
+
 

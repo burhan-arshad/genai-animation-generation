@@ -1,3 +1,4 @@
+
 // The film: turns story.json (shots with absolute times, written by shorts_agent/filmboard.py) into pictures.
 // draw(g, t) is a pure function of the film time t. Cameras move in every shot, sets have parallax layers, people act on beats.
 import { W, H, WIDE, TAU, clamp, lerp, seg, eo, eio, eob, ease, rnd, circ, ell, rr, shade, alpha } from './util.js';
@@ -6,6 +7,7 @@ import { drawProp, propSize } from './props.js';
 import { speech } from './timing.js';
 import { makeSet, WW } from './worlds.js';
 import { drawFx, vignette, lightWash, grain, makeGrainTile, grade } from './fx.js';
+import { personBoxes, fitX, pickShift, shiftBox, overlaps, overlapArea, SAFE_TOP, SAFE_BOTTOM } from './layout.js';
 
 const U = 3;                                        // pixels per drawing unit of a person
 const FRAMING = WIDE
@@ -20,6 +22,9 @@ export const PROP_MOVES = ['pop', 'rise', 'drop', 'slide_l', 'slide_r', 'grow', 
 const TD = 0.36;                                    // transition length
 const wx = (pct) => 600 + pct * 12;                  // stage percent -> world x (the stage is 1200 px wide, centred on x 1200)
 const DEPTH = [0.86, 1, 1.15];
+const GROW = { push_in: 1.1, punch_in: 1.22, handheld: 1.02, drift: 1.03 };     // how much a camera move zooms in by the end of the shot: the framing leaves room for it, or people end up cut by the frame
+const FONT = (fs) => `900 ${fs}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`;
+const CAPTION_BAND = { x0: 0, x1: 1e9, y0: 1500, y1: 1700 };                     // the one-word captions (y 1590) in the tall frame
 
 export function createFilm({ story, hero, makeCanvas }) {
   const shots = (story.shots || []).slice().sort((a, b) => a.at - b.at);
@@ -47,22 +52,23 @@ export function createFilm({ story, hero, makeCanvas }) {
     (sh.props || []).forEach((p) => { const w = propSize(p.name, custom)[0] * (p.s || 1) * DEPTH[clamp(Math.round(p.d ?? 1), 0, 2)]; xs.push([wx(p.x ?? 50) - w / 2, wx(p.x ?? 50) + w / 2]); });
     if (!xs.length || sh.panel) return null;
     const lo = Math.min(...xs.map((a) => a[0])), hi = Math.max(...xs.map((a) => a[1]));
-    return { cx: (lo + hi) / 2, z: Math.max(WIDE ? 0.7 : 0.72, Math.min(z0, (WIDE ? 1650 : 1000) / Math.max(300, hi - lo))) };
+    return { cx: (lo + hi) / 2, z: Math.max(WIDE ? 0.7 : 0.72, Math.min(z0, ((WIDE ? 1650 : 1000) / (GROW[sh.camera] || 1)) / Math.max(300, hi - lo))) };
   }
   function camera(sh, set, t) {
     const z00 = (FRAMING[sh.framing] || FRAMING.medium)[0], close = sh.framing === 'close' || sh.framing === 'extreme_close';
     const fit = frameTarget(sh, z00), z0 = fit ? fit.z : z00, hf = close ? FRAMING[sh.framing][1] : (WIDE ? 340 : 460) / z0;
     const dur = Math.max(0.1, sh.end - sh.at), u = clamp((t - sh.at) / dur), e = eio(u);
     let x = fit ? fit.cx : wx(sh.focus_x ?? 50), y = set.groundY - hf, z = z0;
+    const pan = fit ? 70 : 150, cr = close ? 70 : 300 * KY;                      // a pan must not push the people out of the frame; a crane in a close-up must not drop the face under the captions
     if (sh.framing === 'panel' && set.panel) { x = set.panel.x; y = set.panel.y + (WIDE ? 60 : 130); }
     switch (sh.camera) {
       case 'push_in': z = z0 * lerp(0.92, 1.1, e); break;
       case 'pull_out': z = z0 * lerp(1.12, 0.93, e); break;
-      case 'pan_left': x += lerp(150, -150, e); break;
-      case 'pan_right': x += lerp(-150, 150, e); break;
+      case 'pan_left': x += lerp(pan, -pan, e); break;
+      case 'pan_right': x += lerp(-pan, pan, e); break;
       case 'drift': x += lerp(-50, 50, u); y += Math.sin(u * Math.PI) * -26; z = z0 * (1 + 0.03 * Math.sin(u * Math.PI)); break;
-      case 'crane_down': y -= lerp(300 * KY, 0, e); z = z0 * lerp(0.95, 1.03, e); break;
-      case 'crane_up': y -= lerp(0, 300 * KY, e); z = z0 * lerp(1.05, 0.95, e); break;
+      case 'crane_down': y -= lerp(cr, 0, e); z = z0 * lerp(0.95, 1.03, e); break;
+      case 'crane_up': y -= lerp(0, cr, e); z = z0 * lerp(1.05, 0.95, e); break;
       case 'punch_in': z = z0 * lerp(0.94, 1.22, eo(clamp(u * 2.4))); break;
       case 'handheld': x += Math.sin(t * 2.1) * 14 + Math.sin(t * 5.3) * 5; y += Math.cos(t * 1.7) * 10; z = z0 * (1 + 0.012 * Math.sin(t * 1.3)); break;
       default: break;
@@ -116,7 +122,7 @@ export function createFilm({ story, hero, makeCanvas }) {
   function drawActor(g, a, sh, set, t, cam) {
     const f = actorFrame(a, sh, t), look = lookOf(a.who); if (!look) return;
     const d = a.d ?? 1, sc = (a.s || 1) * DEPTH[clamp(Math.round(d), 0, 2)] * (look.kid ? 0.7 : 1);
-    const wxp = wx(f.x) + f.dx, wy = set.groundY + (d - 1) * 70;
+    const wxp = wx(f.x) + f.dx, wy = set.groundY + (d - 1) * 70 + (a.dy || 0);
     g.save(); g.translate(wxp, wy);
     g.save(); g.scale(sc * 1.1, sc * 1.1); personShadow(g, 40); g.restore();
     g.translate(0, f.dy - (f.moving ? Math.abs(Math.sin(t * 9)) * 9 : 0)); g.scale(sc * U * f.pop * (f.face === 'l' ? -1 : 1), sc * U * f.pop);
@@ -173,7 +179,7 @@ export function createFilm({ story, hero, makeCanvas }) {
   }
 
   // ---- text on top of the picture ----
-  function callout(g, c, t) {
+  function callout(g, c, t, off) {
     const age = t - c.t, dur = c.dur || 2.4; if (age < 0 || age > dur) return;
     const fadeOut = clamp((dur - age) / 0.25), inn = eob(clamp(age / 0.35));
     const KS = WIDE ? 0.8 : 1, MW = WIDE ? 1.6 : 1;                    // text size and width limit: the horizontal frame has less height and much more width
@@ -184,7 +190,7 @@ export function createFilm({ story, hero, makeCanvas }) {
     const nm = lines[0].match(/^(\D*?)(\d[\d,]*)(\D*)$/);
     if (nm && !/^(1[0-9]{3}|20[0-9]{2})$/.test(nm[2]) && parseInt(nm[2].replace(/,/g, ''), 10) >= 10 && (c.style === 'pop' || c.style === 'label')) { const v = parseInt(nm[2].replace(/,/g, ''), 10), shown = Math.round(v * eo(clamp(age / 0.8))); lines = [nm[1] + shown.toLocaleString('en-US') + nm[3]]; }
     else if (c.style === 'label' || !c.style) typed = lines[0].slice(0, Math.max(1, Math.ceil(age * 34)));
-    g.save(); g.globalAlpha = fadeOut; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.save(); if (off) g.translate(off.dx, off.dy); g.globalAlpha = fadeOut; g.textAlign = 'center'; g.textBaseline = 'middle';
     const fit = (s, size, maxW) => { let fs = size; g.font = `900 ${fs}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`; while (g.measureText(s).width > maxW && fs > 20) { fs -= 3; g.font = `900 ${fs}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`; } return fs; };
     if (c.style === 'stamp') {
       g.translate(CX(c.x), CY(c.y, 700)); g.rotate(-0.12); const s = lerp(2.2, 1, eo(clamp(age / 0.18))); g.scale(s, s);
@@ -197,6 +203,82 @@ export function createFilm({ story, hero, makeCanvas }) {
       g.translate(W / 2, CY(c.y, 250) - (1 - eo(clamp(age / 0.4))) * 140); const fs = fit(lines[0], 62 * KS, 880 * MW); const w = g.measureText(lines[0]).width + 80; rr(g, -w / 2 + 6, -fs * 0.8 + 8, w, fs * 1.6, 22); g.fillStyle = 'rgba(15,23,48,0.35)'; g.fill(); rr(g, -w / 2, -fs * 0.8, w, fs * 1.6, 22); g.fillStyle = '#F4EAD0'; g.fill(); g.strokeStyle = '#2B1A10'; g.lineWidth = 6; g.stroke(); g.fillStyle = '#2B1A10'; g.fillText(typed ?? lines[0], 0, 4);
     }
     g.restore();
+  }
+
+  // ---- where text may go: never over a face, never over another callout, never outside the frame ----
+  const KS = WIDE ? 0.8 : 1, MW = WIDE ? 1.6 : 1;
+  const CXs = (x) => (x == null ? W / 2 : WIDE ? W / 2 + (x - 540) * 1.5 : x);
+  const CYs = (y, d) => (WIDE ? Math.round((y == null ? d : y) * 0.5) : (y == null ? d : y));
+  function fitText(g, s, size, maxW) { let fs = size; g.font = FONT(fs); while (g.measureText(s).width > maxW && fs > 20) { fs -= 3; g.font = FONT(fs); } return fs; }
+  /** the screen box a callout fills when it is fully shown (same sizes as callout()) */
+  function calloutBox(g, c) {
+    const lines = String(c.text || '').split('|').map((s) => s.trim()).filter(Boolean); if (!lines.length) return null;
+    g.save(); g.textAlign = 'center'; g.textBaseline = 'middle';
+    let cx = W / 2, cy, hw, hh;
+    if (c.style === 'stamp') {
+      cx = CXs(c.x); cy = CYs(c.y, 700); const fs = fitText(g, lines[0], 150 * KS, 820 * MW), w = g.measureText(lines[0]).width + 70 + 16, h = fs * 1.5 + 16;
+      hw = (w * Math.cos(0.12) + h * Math.sin(0.12)) / 2; hh = (w * Math.sin(0.12) + h * Math.cos(0.12)) / 2;
+    } else if (c.style === 'pop') {
+      cy = CYs(c.y, 420); const fs = fitText(g, lines[0], 150 * KS, 940 * MW); hw = (g.measureText(lines[0]).width + fs * 0.22) / 2; hh = (fs * 1.1 + fs * 0.22) / 2;
+    } else if (c.style === 'title') {
+      cy = CYs(c.y, 250); let wmax = 0, bottom = 0, top = 0;
+      lines.forEach((l, i) => { const fs = fitText(g, l, (i ? 78 : 108) * KS, 940 * MW); wmax = Math.max(wmax, g.measureText(l).width + fs * 0.2); if (!i) top = fs * 0.6; bottom = i * 120 * KS + fs * 0.6; });
+      g.restore(); return { x0: cx - wmax / 2, x1: cx + wmax / 2, y0: cy - top, y1: cy + bottom };
+    } else {
+      cy = CYs(c.y, 250); const fs = fitText(g, lines[0], 62 * KS, 880 * MW); hw = (g.measureText(lines[0]).width + 80) / 2 + 6; hh = fs * 0.8 + 8;
+    }
+    g.restore(); return { x0: cx - hw, x1: cx + hw, y0: cy - hh, y1: cy + hh };
+  }
+  /** the boxes of the people of a shot at time t (screen pixels) */
+  function actorBoxes(sh, set, t, cam) {
+    if (set.bare) return [];
+    const out = [];
+    (sh.actors || []).forEach((a) => {
+      const look = lookOf(a.who); if (!look) return;
+      const f = actorFrame(a, sh, t), d = a.d ?? 1, sc = (a.s || 1) * DEPTH[clamp(Math.round(d), 0, 2)] * (look.kid ? 0.7 : 1);
+      out.push({ who: a.who, moving: f.moving, ...personBoxes(wx(f.x) + f.dx, set.groundY + (d - 1) * 70 + (a.dy || 0) + f.dy, sc * U * f.pop, cam, W, H) });
+    });
+    return out;
+  }
+  const planCache = new WeakMap();
+  /** one {dx, dy} per callout of the shot: moved off the faces and off the callouts that are on screen at the same time. Decided once per shot from a few moments of the camera move, so text never jumps */
+  function planCallouts(g, sh, set) {
+    let plan = planCache.get(sh); if (plan) return plan;
+    plan = (sh.callouts || []).map(() => ({ dx: 0, dy: 0 })); const placed = [];
+    (sh.callouts || []).forEach((c, i) => {
+      const t0 = Math.max(c.t, sh.at), t1 = Math.min(c.t + (c.dur || 2.4), sh.end), box = calloutBox(g, c); if (!box || t1 <= t0) return;
+      const dx = fitX(box, W), moved = shiftBox(box, dx, 0), avoid = [];
+      for (let k = 0; k <= 3; k++) { const t = lerp(t0, t1, k / 3); actorBoxes(sh, set, t, camera(sh, set, t)).forEach((b) => avoid.push({ box: b.upper, w: 3 }, { box: b.head, w: 8 })); }
+      placed.forEach((p) => { if (p.t0 < t1 && p.t1 > t0) avoid.push({ box: p.box, w: 6 }); });
+      const dy = pickShift(moved, avoid); plan[i] = { dx, dy }; placed.push({ box: shiftBox(box, dx, dy), t0, t1 });
+    });
+    planCache.set(sh, plan); return plan;
+  }
+  /** layout problems of the whole film, found without drawing a pixel: people cut by the frame, a face under the captions, people standing on each other, text over a face or over other text.
+   *  tools/layout_audit.mjs prints this; every item is { shot, t, kind, detail }. */
+  function audit(g) {
+    const issues = [], push = (sh, t, kind, detail) => issues.push({ shot: sh.id || '', t: +t.toFixed(2), kind, detail });
+    shots.forEach((sh) => {
+      const set = sets[sh.set] || firstSet, dur = Math.max(0.1, sh.end - sh.at), seen = new Set(), plan = planCallouts(g, sh, set);
+      [0.08, 0.35, 0.65, 0.92].forEach((u) => {
+        const t = sh.at + dur * u, cam = camera(sh, set, t), boxes = actorBoxes(sh, set, t, cam);
+        boxes.forEach((b, i) => {
+          const hw = b.body.x1 - b.body.x0, cut = Math.max(0, -b.body.x0, b.body.x1 - W) / hw;
+          if (cut > 0.18 && !b.moving && !seen.has('cut' + b.who)) { seen.add('cut' + b.who); push(sh, t, 'person_cut_by_frame', `${b.who}: ${Math.round(cut * 100)}% of the body is outside the frame`); }
+          if (overlaps(b.head, CAPTION_BAND) && !seen.has('cap' + b.who)) { seen.add('cap' + b.who); push(sh, t, 'face_under_caption', `${b.who}: the head is in the caption zone`); }
+          if (b.head.y0 < 0 && !seen.has('top' + b.who)) { seen.add('top' + b.who); push(sh, t, 'head_above_frame', `${b.who}: the head is cut at the top`); }
+          boxes.slice(i + 1).forEach((o) => { const a = overlapArea(b.upper, o.upper), m = Math.min((b.upper.x1 - b.upper.x0) * (b.upper.y1 - b.upper.y0), (o.upper.x1 - o.upper.x0) * (o.upper.y1 - o.upper.y0)); if (a / m > 0.35 && !seen.has('ov' + b.who + o.who)) { seen.add('ov' + b.who + o.who); push(sh, t, 'people_overlap', `${b.who} and ${o.who} cover ${Math.round(a / m * 100)}% of each other`); } });
+        });
+        (sh.callouts || []).forEach((c, i) => {
+          if (t < c.t || t > c.t + (c.dur || 2.4)) return;
+          const cb = calloutBox(g, c); if (!cb) return; const b = shiftBox(cb, plan[i].dx, plan[i].dy);
+          boxes.forEach((p) => { if (overlaps(b, p.head) && !seen.has('cf' + i + p.who)) { seen.add('cf' + i + p.who); push(sh, t, 'text_over_face', `callout "${c.text}" covers the face of ${p.who}`); } });
+          (sh.callouts || []).forEach((c2, j) => { if (j <= i || t < c2.t || t > c2.t + (c2.dur || 2.4)) return; const b2 = calloutBox(g, c2); if (b2 && overlaps(b, shiftBox(b2, plan[j].dx, plan[j].dy)) && !seen.has('cc' + i + j)) { seen.add('cc' + i + j); push(sh, t, 'text_over_text', `"${c.text}" and "${c2.text}" overlap`); } });
+          if (b.x0 < 0 || b.x1 > W) push(sh, t, 'text_outside_frame', `callout "${c.text}" leaves the frame`);
+        });
+      });
+    });
+    return issues;
   }
 
   // ---- one shot ----
@@ -227,7 +309,8 @@ export function createFilm({ story, hero, makeCanvas }) {
     if (set.light && !over.nolight) lightWash(g, set.light);
     vignette(g, set.indoor ? 0.5 : 0.38);
     grain(g, grainTile, t);
-    (sh.callouts || []).forEach((c) => callout(g, c, t));
+    const plan = planCallouts(g, sh, set);
+    (sh.callouts || []).forEach((c, i) => callout(g, c, t, plan[i]));
   }
 
   const shotAt = (t) => { let i = shots.length - 1; while (i > 0 && shots[i].at > t) i--; return i; };
@@ -279,6 +362,7 @@ export function createFilm({ story, hero, makeCanvas }) {
     return out.sort((a, b) => a.t - b.t);
   }
 
-  return { draw, duration, shots: () => shots.map((s, i) => ({ id: s.id || 'S' + String(i + 1).padStart(2, '0'), at: +s.at.toFixed(3), end: +s.end.toFixed(3), note: s.note || '' })), cues, shotAt };
+  return { draw, duration, audit, shots: () => shots.map((s, i) => ({ id: s.id || 'S' + String(i + 1).padStart(2, '0'), at: +s.at.toFixed(3), end: +s.end.toFixed(3), note: s.note || '' })), cues, shotAt };
 }
+
 

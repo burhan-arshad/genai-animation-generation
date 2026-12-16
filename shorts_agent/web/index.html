@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="en">
 <head>
@@ -97,7 +98,13 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mut)}
       <button id="an-csv">Export CSV</button><button id="an-json">Export JSON</button><span id="an-msg" class="mut"></span></div></section>
   <section class="card"><h3 style="margin-top:0">Where viewers leave</h3><div class="hint">From YouTube's retention curve: how many still watch at 3 seconds, and the biggest drops with the line and the shot that was on screen. Needs a video with 2 days and 20 views, and the Analytics permission.</div><div id="an-ret"></div></section>
   <section class="card"><h3 style="margin-top:0">What the assistant uses now</h3><div id="an-hints"></div></section>
-  <section class="card"><h3 style="margin-top:0">What worked and what did not</h3><div id="an-find"></div></section>
+  <section class="card"><h3 style="margin-top:0">What the system learned, and how sure it is</h3>
+    <div class="hint">Every finding shows how many videos it rests on, the size of the difference, a p-value corrected for the number of things tested (q), and a confidence level.
+      Only MEDIUM and HIGH may change how videos are made; LOW means "keep testing". These are correlations, not proof of cause.</div><div id="an-learn"></div></section>
+  <section class="card"><h3 style="margin-top:0">Experiments</h3><div class="hint">One variable at a time, videos assigned to the arms in turn, never concluded before every arm has enough videos.</div><div id="an-exp"></div></section>
+  <section class="card"><h3 style="margin-top:0">Strategy of each video, and how it did</h3><div class="hint">The decisions each video was generated with (what the strategy changed from the defaults), what each stage really applied, and the result once the video is old enough to compare.</div><div id="an-strat"></div></section>
+  <section class="card"><h3 style="margin-top:0">What changed (history)</h3><div id="an-hist"></div></section>
+  <section class="card"><details><summary>Older view: raw findings list</summary><div id="an-find"></div></details></section>
   <section class="card"><h3 style="margin-top:0">Your videos</h3><div id="an-rows"></div></section>
   <section class="card"><details><summary>All comparisons</summary><div id="an-groups"></div></details></section>
 </main>
@@ -541,17 +548,65 @@ $('#as-run').onclick=()=>start('assistant');
 $('#as-on').onclick=async()=>{try{await api('/api/assistant/schedule',{enabled:true,run_time:$('#as-time').value});say('#as-tmsg','Daily run is on ✓');loadAssistant()}catch(e){say('#as-tmsg','Error: '+e.message,1)}};
 $('#as-off').onclick=async()=>{try{await api('/api/assistant/schedule',{enabled:false});say('#as-tmsg','Turned off');loadAssistant()}catch(e){say('#as-tmsg','Error: '+e.message,1)}};
 
+
+/* ---------- learning ---------- */
+const confB=c=>`<span class="b ${c==='LOW'?'warn':'ok'}">${esc(c)}</span>`;
+function insightHtml(f,L){
+  const vids=((L.videos||{})[f.key]||[]).slice(0,6).map(v=>'#'+v.id).join(', ');
+  const sg=x=>(x>0?'+':'')+x;
+  return `<div class="item"><span class="grow"><b>${esc(f.label)}</b>: "${esc(f.value)}" went with ${f.direction==='better'?'higher':'lower'} scores
+    <span class="mut">(${sg(f.effect)} vs the rest; ${f.group_n} vs ${f.rest_n} videos; p=${f.p}, q=${f.q}; 80% interval ${f.ci80[0]} to ${f.ci80[1]}; median score ${f.group_median})</span>
+    <div class="hint">${esc(f.note||'')}${(f.confounds||[]).length?' Moves together with: '+f.confounds.map(esc).join('; ')+'.':''} Videos: ${vids||'-'}${f.status?' - status: '+esc(f.status):''}</div></span>${confB(f.confidence)}</div>`;
+}
+function shotHtml(f){
+  return `<div class="item"><span class="grow"><b>${esc(f.label)}</b>: "${esc(f.value)}" - viewers ${esc(f.direction)} than usual
+    <span class="mut">(${f.excess_pp_per_s>0?'+':''}${f.excess_pp_per_s} points of the audience per second; ${f.shots} shots in ${f.videos} videos; 80% interval ${f.ci80[0]} to ${f.ci80[1]})</span>
+    <div class="hint">${esc(f.note||'')}</div></span>${confB(f.confidence)}</div>`;
+}
+const knobTxt=d=>`${esc(d.knob)} = ${esc(String(d.value))} <span class="mut">(${esc(d.source)})</span>`;
+function renderLearning(L){
+  if(!L||L.error){$('#an-learn').innerHTML=`<span class="mut">${esc(L&&L.error||'No learning data yet.')}</span>`;return}
+  const I=L.insights||{supported:[],testing:[],rejected:[]},out=[];
+  out.push(`<div style="margin:6px 0">Compared: <b>${L.scored}</b> mature videos (public, at least 7 days old) · <b>${L.provisional}</b> younger videos wait · median score ${L.median_perf==null?'-':L.median_perf}</div>`);
+  const dp=L.drop_pattern;
+  if(dp)out.push(`<div class="item"><span class="grow"><b>Where viewers leave</b>: the biggest drop of ${dp.videos_in_window} of ${dp.videos} videos (${Math.round(dp.share*100)}%) is between <b>${dp.window_s[0]} and ${dp.window_s[1]} s</b>, whatever the story.
+    <div class="hint">${esc(dp.note)}</div></span>${confB(dp.confidence)}</div>`);
+  out.push('<h3>Rules the generator may use (MEDIUM / HIGH)</h3>'+(I.supported.length?I.supported.map(f=>insightHtml(f,L)).join(''):'<span class="mut">None yet. With this much data nothing is certain enough to become a rule, so the system keeps testing.</span>'));
+  out.push('<h3>Under test (LOW: not rules)</h3>'+(I.testing.length?I.testing.slice(0,12).map(f=>insightHtml(f,L)).join('')+(I.testing.length>12?`<div class="hint">and ${I.testing.length-12} more</div>`:''):'<span class="mut">Nothing.</span>'));
+  out.push('<h3>Rejected or invalidated</h3>'+(I.rejected.length?I.rejected.map(f=>insightHtml(f,L)).join(''):'<span class="mut">Nothing yet.</span>'));
+  const S=L.shot_findings||[];
+  out.push('<h3>Which shots viewers leave in (retention mapped to shots)</h3>'+(S.length?S.slice(0,14).map(shotHtml).join(''):'<span class="mut">Needs a few videos with a retention curve and a saved timeline.</span>'));
+  $('#an-learn').innerHTML=out.join('');
+  const E=L.experiments||[];
+  $('#an-exp').innerHTML=E.length?E.map(e=>{const r=e.result||{},arms=Object.entries(r.arms||{}).map(([k,v])=>`<tr><td>${esc(k)}${k===e.baseline?' (baseline)':''}</td><td>${v.assigned} assigned</td><td>${v.mature} mature</td><td>${v.mean==null?'-':'score '+v.mean}</td></tr>`).join('');
+    const c=r.comparison;return `<div class="item"><span class="grow"><b>#${e.id} ${esc(e.var)}</b> <span class="b ${e.status==='running'?'warn':'ok'}">${esc(e.status)}</span> ${e.conclusion?'<b>'+esc(e.conclusion)+'</b>':''}
+    <div>${esc(e.hypothesis)}</div><table><tbody>${arms}</tbody></table>${c?`<div class="hint">${esc(c.treatment)} vs baseline: ${c.effect>0?'+':''}${c.effect} score, p=${c.p}, 80% interval ${c.ci80[0]} to ${c.ci80[1]}</div>`:''}
+    ${(r.waiting||[]).length?`<div class="hint">Waiting: ${r.waiting.map(esc).join('; ')}</div>`:''}<div class="hint">${e.keep_going?'Continues.':'Finished.'}</div></span></div>`}).join('')
+    :'<span class="mut">No experiment yet: the first one starts with the next video.</span>';
+  const A=L.adopted||[];
+  if(A.length)$('#an-exp').innerHTML+='<h3>Adopted from experiments (still to be validated)</h3>'+A.map(a=>`<div class="item"><span class="grow">${esc(a.var)}: <b>${esc(a.arm)}</b> ${esc(JSON.stringify(a.knobs))}<div class="hint">${esc(a.note)}</div></span>${confB(a.confidence)}</div>`).join('');
+  const T=L.strategies||[];
+  $('#an-strat').innerHTML=T.length?'<table><thead><tr><th>#</th><th>topic</th><th>experiment</th><th>what the strategy changed</th><th>what was applied</th><th>result</th></tr></thead><tbody>'+T.map(t=>`<tr><td>${t.job_id}</td><td>${esc(t.topic||'')}</td>
+    <td>${t.experiment?esc(t.experiment.var)+': <b>'+esc(t.experiment.arm)+'</b>':'-'}</td><td>${(t.changed||[]).map(knobTxt).join('<br>')||'<span class="mut">defaults</span>'}</td>
+    <td class="hint">${Object.entries(t.applied||{}).map(([k,v])=>esc(k)+': '+esc(JSON.stringify(v))).join('<br>')||'-'}</td>
+    <td>${t.perf==null?'-':(t.mature?'score '+t.perf+(t.vs_channel_median==null?'':' ('+(t.vs_channel_median>0?'+':'')+t.vs_channel_median+' vs median)'):'<span class="mut">young: '+t.perf+'</span>')}</td></tr>`).join('')+'</tbody></table>'
+    :'<span class="mut">Videos made from now on get a strategy; it is stored with them.</span>';
+  const H=L.history||[];
+  $('#an-hist').innerHTML=H.length?H.map(h=>`<div class="hint">${new Date(h.ts*1000).toLocaleString()} - ${esc(h.kind)} ${esc(h.key)}: ${esc(JSON.stringify(h.json))}</div>`).join(''):'<span class="mut">No changes yet.</span>';
+}
+
 /* ---------- analytics ---------- */
 const pc=v=>v==null?'-':(+v).toFixed(0)+'%';
 async function loadAnalytics(){
   let a;try{a=await api('/api/analytics')}catch(e){$('#an-status').innerHTML=`<span class="err">${esc(e.message)}</span>`;return}
   const i=a.insights;
-  $('#an-status').innerHTML=`<div>Videos with stats: <b>${i.videos}</b> · compared: <b>${i.scored}</b> · learning: <span class="b ${i.ready?'ok':'warn'}">${!i.learning?'off':i.ready?'on':'waiting for '+Math.max(0,i.needed-i.scored)+' more video(s)'}</span></div><div class="hint">Score = viewers' retention 50%, views 30%, likes/comments/shares 20%, each as a rank among your own videos. A video counts after 2 days public. With few videos the findings are only hints.</div>${i.unfeatured?`<div class="hint">${i.unfeatured} compared video(s) have no saved features (their project folder was cleaned before the snapshot existed), so they are left out of the hook and animation comparisons.</div>`:''}`;
+  $('#an-status').innerHTML=`<div>Videos with stats: <b>${i.videos}</b> · compared: <b>${i.scored}</b> · learning: <span class="b ${i.ready?'ok':'warn'}">${!i.learning?'off':i.ready?'on':'waiting for '+Math.max(0,i.needed-i.scored)+' more video(s)'}</span></div><div class="hint">Score = viewers' retention 50%, views in the first 7 days 30%, likes/comments/shares 20%, each as a rank among your own mature videos (an outlier cannot dominate). Retention and engagement are shrunk towards the channel average when few viewers measured them, and ignored (not counted as zero) under 10 views. A video is compared after 7 days public; younger ones show a provisional score. With few videos the findings are only hints (LOW).</div>${i.unfeatured?`<div class="hint">${i.unfeatured} compared video(s) have no saved features (their project folder was cleaned before the snapshot existed), so they are left out of the hook and animation comparisons.</div>`:''}`;
   const R=a.retention||[],RS=i.retention;
   $('#an-ret').innerHTML=R.length?(RS?`<div style="margin:6px 0">All ${RS.videos} video(s): <b>${pc(RS.stay_3s*100)}</b> still watch at 3 s · <b>${pc(RS.stay_half*100)}</b> at half · <b>${pc(RS.end*100)}</b> at the end${RS.typical_biggest_drop_s!=null?` · biggest drop usually at <b>${RS.typical_biggest_drop_s} s</b>`:''}</div>`:'')+'<table><thead><tr><th>#</th><th>topic</th><th>3 s</th><th>half</th><th>end</th><th>biggest drops (second · line · shot)</th></tr></thead><tbody>'+R.map(r=>`<tr><td>${r.id}</td><td>${esc(r.topic)}</td><td>${pc(r.stay_3s*100)}</td><td>${pc(r.stay_half*100)}</td><td>${pc(r.end*100)}</td><td>${r.drops.map(d=>`-${Math.round(d.loss*100)}% at ${d.t} s · ${esc(d.line||'?')} <span class="mut">${esc(d.shot)}</span>`).join('<br>')}</td></tr>`).join('')+'</tbody></table>':(()=>{const S=i.retention_status||{};return '<span class="mut">No retention curves yet. '+(S.error?'The last refresh said: '+esc(S.error):S.time?(S.tried?`The last refresh asked YouTube for ${S.tried} video(s) and got no curve back.`:'No video qualifies yet: it must be public, 2 days old and have 20 views.'):'Press Refresh stats.')+'</span>'})();
   const H=a.hints;
   $('#an-hints').innerHTML=['topic','hook','storyboard'].map(k=>`<h3>${k==='storyboard'?'film style':k}</h3>`+(H[k]?`<pre>${esc(H[k])}</pre>`:'<span class="mut">nothing yet</span>')).join('');
-  $('#an-find').innerHTML=i.findings.length?i.findings.map(f=>`<div class="item"><span class="grow"><b>${esc(f.label)}</b>: "${esc(f.best)}" did better than "${esc(f.worst)}" <span class="mut">(score ${f.best_perf} vs ${f.worst_perf}, ${f.best_n} vs ${f.worst_n} videos)</span></span><span class="b ${f.confidence==='medium'?'ok':'warn'}">${f.confidence}</span></div>`).join(''):'<span class="mut">No clear difference yet.</span>';
+  $('#an-find').innerHTML=i.findings.length?i.findings.map(f=>insightHtml(f,a.learning||{})).join(''):'<span class="mut">Nothing to compare yet.</span>';
+  renderLearning(a.learning||{});
   $('#an-rows').innerHTML=a.rows.length?'<table><thead><tr><th>#</th><th>topic</th><th>views</th><th>7 days</th><th>watched</th><th>likes</th><th>shares</th><th>subs</th><th>score</th><th>hook</th></tr></thead><tbody>'+a.rows.map(r=>`<tr><td>${r.id}</td><td>${esc(r.topic)}<div class="hint">${esc(r.kind)} · ${esc(r.privacy||'')}</div></td><td>${r.views??'-'}</td><td>${r.views7??'-'}</td><td>${pc(r.pct7??r.avg_pct)}</td><td>${r.likes??'-'}</td><td>${r.shares??'-'}</td><td>${r.subs??'-'}</td><td>${r.perf??'-'}</td><td class="hint">${esc(r.hook_line)}</td></tr>`).join('')+'</tbody></table>':'<span class="mut">No stats yet: publish a video, wait a day, then press Refresh.</span>';
   $('#an-groups').innerHTML=i.groups.map(g=>`<h3>${esc(g.label)}</h3><table><tbody>`+g.values.map(v=>`<tr><td>${esc(v.value)}</td><td>${v.n} video(s)</td><td>score ${v.perf}</td><td>${pc(v.retention)} watched</td></tr>`).join('')+'</tbody></table>').join('')||'<span class="mut">Nothing to compare yet.</span>';
 }
@@ -586,3 +641,4 @@ setInterval(()=>{if(!$('#p-usage').classList.contains('hide'))loadUsage()},15000
 </script>
 </body>
 </html>
+

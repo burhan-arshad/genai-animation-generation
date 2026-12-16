@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#2b3a55">
+<canvas id="c" width="1800" height="1500"></canvas>
+<script type="module">
+import { P, PROP_SIZE, drawProp } from '../src/core/props.js';
+const q = new URLSearchParams(location.search), kind = q.get('kind') || 'builtin', page = +(q.get('page') || 0);
+const extra = await (await fetch('extra_props.json')).json();
+const names = kind === 'builtin' ? Object.keys(P) : Object.keys(extra);
+const custom = kind === 'builtin' ? {} : extra;
+const per = +(q.get("per") || 30), cols = +(q.get("cols") || 6), cw = 300, ch = 300;
+const c = document.getElementById('c'), g = c.getContext('2d');
+g.fillStyle = '#2b3a55'; g.fillRect(0, 0, c.width, c.height);
+names.slice(page * per, page * per + per).forEach((n, i) => {
+  const x = (i % cols) * cw, y = Math.floor(i / cols) * ch;
+  g.fillStyle = i % 2 ? '#34466a' : '#2f3f60'; g.fillRect(x, y, cw, ch);
+  const [w, h] = custom[n] ? [custom[n].span || 300, (custom[n].span || 300)] : (PROP_SIZE[n] || [300, 300]);
+  const k = Math.min(0.78 * cw / w, 0.7 * ch / h, 1.2);
+  g.save(); g.translate(x + cw / 2, y + ch * 0.82); g.scale(k, k);
+  g.strokeStyle = 'rgba(255,255,255,.25)'; g.beginPath(); g.moveTo(-w / 2, 0); g.lineTo(w / 2, 0); g.stroke();
+  try { const ok = drawProp(g, n, { s: 1, t: 1.2, age: 2, x: 0, y: 0 }, custom); if (!ok) { g.fillStyle = '#f66'; g.fillText('NOT DRAWN', 0, -40); } } catch (e) { g.fillStyle = '#f66'; g.font = '20px sans-serif'; g.fillText('ERR ' + e.message.slice(0, 30), -100, -40); }
+  g.restore();
+  g.fillStyle = '#fff'; g.font = 'bold 20px sans-serif'; g.textAlign = 'center'; g.fillText(n, x + cw / 2, y + 26);
+});
+window.done = true;
+</script>

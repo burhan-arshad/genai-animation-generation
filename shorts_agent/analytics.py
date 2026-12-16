@@ -1,3 +1,4 @@
+
 """Channel stats from YouTube (Data API + Analytics API) kept in jobs.db, and what the channel learns from them.
 Every uploaded video gets its stats (views, retention, likes, shares, subscribers; the first 7 days separately so that videos of different
 age compare fairly) and its features (kind of mystery, hook, shot length, moving objects, night scenes, music, voice...).
@@ -124,7 +125,12 @@ def refresh() -> dict:
         sets = ", ".join(f"{c}=COALESCE(?, {c})" for c in g) + ", fetched=?"
         con.execute(f"UPDATE stats SET {sets} WHERE job_id=?", (*g.values(), time.time(), jid))
     con.commit()
-    return {"updated": len(got), "analytics": ok, "curves": curves, "curve_error": curve_error}
+    learned = {}
+    try:
+        learned = learn()
+    except Exception as e:                                 # learning must never turn a successful refresh into an error
+        print(f"[analytics] learning step skipped ({type(e).__name__}: {e})")
+    return {"updated": len(got), "analytics": ok, "curves": curves, "curve_error": curve_error, "learned": learned}
 
 
 def fetch_curves(an, got: dict, now, today) -> tuple[int, int, list[str]]:
@@ -241,11 +247,15 @@ def snapshot_missing() -> int:
 
 
 def _timeline(p) -> dict:
-    """What happens when: the spoken lines and the shots with their times (kept in the snapshot, so a cleanup does not lose it)."""
+    """What happens when: the spoken lines and the shots with their times (kept in the snapshot, so a cleanup does not lose it).
+    A shot = [start, framing, set, camera, end, people, objects, moving objects, callouts, time of day, effect]; older snapshots only have the first four."""
     ln = (_read(p / "data" / "lines.json") or {}).get("lines", [])
-    shots = (_read(p / "story.json") or {}).get("shots", [])
+    story = _read(p / "story.json") or {}
+    shots, sets = story.get("shots", []), story.get("sets") or {}
     return {"lines": [[round(float(l.get("start", 0)), 2), round(float(l.get("end", 0)), 2), str(l.get("text", ""))[:70]] for l in ln],
-            "shots": [[round(float(s.get("at", 0)), 2), s.get("framing", ""), s.get("set", ""), s.get("camera", "")] for s in shots]}
+            "shots": [[round(float(s.get("at", 0)), 2), s.get("framing", ""), s.get("set", ""), s.get("camera", ""), round(float(s.get("end", 0)), 2),
+                       len(s.get("actors", [])), len(s.get("props", [])), sum(1 for x in s.get("props", []) if x.get("move") not in (None, "", "pop", "none")),
+                       len(s.get("callouts", [])), (sets.get(s.get("set")) or {}).get("time", ""), s.get("effect") or ""] for s in shots]}
 
 
 def timeline_of(job: dict) -> dict:
@@ -306,17 +316,9 @@ def _ret(r: dict):
 
 
 def with_perf(rows: list[dict]) -> list[dict]:
-    for r in rows:
-        r["perf"] = None
-    elig = [r for r in rows if r.get("privacy") == "public" and (r.get("views") or 0) >= 1 and _age_days(r) >= 2]
-    if len(elig) < 3:
-        return rows
-    ret = _pct_rank([_ret(r) for r in elig])
-    vw = _pct_rank([r.get("views7") if r.get("views7") else r.get("views") for r in elig])
-    eng = _pct_rank([((r.get("likes") or 0) + (r.get("comments") or 0) + 2 * (r.get("shares") or 0)) / max(1, r.get("views") or 1) for r in elig])
-    for r, a, b, c in zip(elig, ret, vw, eng):
-        r["perf"] = round(0.5 * (a if a is not None else 0.5) + 0.3 * b + 0.2 * c, 3)
-    return rows
+    """perf for every video: see learning.score_rows (shrunk retention, first-7-days views, engagement; missing data is not zero; young videos are provisional)."""
+    from . import learning
+    return learning.score_rows(rows)
 
 
 def dataset() -> list[dict]:
@@ -341,38 +343,7 @@ def dataset() -> list[dict]:
 
 
 # ───────────── comparisons ─────────────
-def _b(v, cuts, labels):
-    for c, l in zip(cuts, labels):
-        if v < c:
-            return l
-    return labels[-1]
-
-
-def _hour_bucket(r):
-    h = r.get("published_hour")
-    return None if h is None else ("00-05" if h < 6 else "06-11" if h < 12 else "12-17" if h < 18 else "18-23") + " UTC"
-
-
-YN = lambda k: (lambda r: "yes" if r[k] else "no")
-DIMS = [
-    ("kind", "Kind of mystery", "topic", lambda r: r["kind"]),
-    ("end_type", "How the video ends", "topic", lambda r: r.get("end_type") or None),
-    ("hook_len", "Hook length", "hook", lambda r: _b(r["hook_words"], (7, 10), ("up to 6 words", "7-9 words", "10+ words"))),
-    ("hook_number", "Hook has a number", "hook", YN("hook_number")),
-    ("hook_contrast", "Hook has a contradiction word", "hook", YN("hook_contrast")),
-    ("hook_question", "Hook is a question", "hook", YN("hook_question")),
-    ("hook_year", "Hook starts with a year", "hook", YN("hook_year_first")),
-    ("end_question", "Ends with a question", "hook", YN("end_question")),
-    ("shot_len", "Average shot length", "animation", lambda r: _b(r["avg_shot_s"], (2.5, 3.5), ("under 2.5 s", "2.5-3.5 s", "over 3.5 s")) if r["avg_shot_s"] else None),
-    ("moving", "Moving objects", "animation", lambda r: _b(r["moving_props"], (3, 5), ("0-2", "3-4", "5+"))),
-    ("night", "Night and dusk scenes", "animation", lambda r: _b(r["night_pct"], (30, 70), ("under 30%", "30-70%", "over 70%"))),
-    ("closeups", "Close-ups", "animation", lambda r: _b(r["closeup_pct"], (15, 30), ("under 15%", "15-30%", "over 30%"))),
-    ("callouts", "Text callouts", "animation", lambda r: _b(r["callouts"], (3, 6), ("0-2", "3-5", "6+"))),
-    ("duration", "Video length", "animation", lambda r: _b(r["duration"], (35, 45), ("under 35 s", "35-45 s", "45 s and more")) if r["duration"] else None),
-    ("music", "Music", "animation", lambda r: r["music"] or None),
-    ("voice", "Voice", "animation", lambda r: r["voice"] or None),
-    ("pub_hour", "Publish time", "publish", _hour_bucket),
-]
+from .analytics_dims import DIMS, YN, _b, _hour_bucket  # noqa: E402,F401  (moved to a light module: learning.py and its tests use it without YouTube)
 
 
 def _mean(xs):
@@ -386,7 +357,8 @@ def _median(xs):
 
 
 def _scored(rows: list[dict]) -> list[dict]:
-    return [r for r in rows if r.get("perf") is not None]
+    """the videos that count for learning: public, old enough to compare (LEARN_MATURE_DAYS) and with a score"""
+    return [r for r in rows if r.get("perf") is not None and r.get("mature")]
 
 
 def _groups(rows: list[dict], fn) -> list[dict]:
@@ -460,29 +432,51 @@ def retention_summary(rr: list[dict]) -> dict | None:
             "typical_biggest_drop_s": worst[len(worst) // 2] if worst else None}
 
 
+def retention_inputs(rows: list[dict] | None = None) -> list[dict]:
+    """The curves with the timeline of their video, for learning.shot_findings (which kinds of shot viewers leave in)."""
+    out = []
+    for r in (dataset() if rows is None else rows):
+        c, dur = r.get("curve"), r.get("duration") or 0
+        if c and dur:
+            job = store.get_job(r["id"])
+            out.append({"id": r["id"], "duration": dur, "curve": c, "timeline": timeline_of(job) if job else {}})
+    return out
+
+
+def learn(rows: list[dict] | None = None) -> dict:
+    """The learning step after a stats refresh: re-test the insights, attribute drops to shots, save the retention events, evaluate the experiments."""
+    from . import learning
+    rows = dataset() if rows is None else rows
+    rr = retention_rows(rows)
+    return learning.update(rows, DIMS, retention_inputs(rows), rr)
+
+
 def _slim(r: dict) -> dict:
     return {k: r.get(k) for k in ("id", "topic", "hook_line", "avg_pct", "pct7", "views", "perf")}
 
 
 def insights(rows: list[dict] | None = None) -> dict:
+    """What the data says, with its limits: descriptive groups (as before) and `findings` = the insights of learning.py (effect, sample sizes, p, q, confidence).
+    Only MATURE videos are compared; a LOW finding is a thing to keep testing, never a rule."""
+    from . import learning
     rows = dataset() if rows is None else rows
     sc, need = _scored(rows), int(os.getenv("LEARN_MIN_VIDEOS", "8") or 8)
-    groups, findings = [], []
+    groups = []
     featured = [r for r in sc if r.get("has_features", 1)]
     for key, label, grp, fn in DIMS:
         gs = _groups(featured if grp in ("hook", "animation") else sc, fn)             # a video without saved features is not a "0 moving objects" video
-        if not gs:
-            continue
-        groups.append({"key": key, "label": label, "group": grp, "values": gs})
-        sol = [g for g in gs if g["n"] >= 2]
-        if len(sol) >= 2 and sol[0]["perf"] - sol[-1]["perf"] >= 0.2:
-            findings.append({"key": key, "label": label, "group": grp, "best": sol[0]["value"], "worst": sol[-1]["value"],
-                             "best_perf": sol[0]["perf"], "worst_perf": sol[-1]["perf"], "best_n": sol[0]["n"], "worst_n": sol[-1]["n"],
-                             "confidence": "medium" if min(sol[0]["n"], sol[-1]["n"]) >= 4 else "low"})
+        if gs:
+            groups.append({"key": key, "label": label, "group": grp, "values": gs})
     order = sorted(sc, key=lambda r: -r["perf"])
     on = os.getenv("LEARN", "1") != "0"
-    return {"videos": len(rows), "scored": len(sc), "needed": need, "learning": on, "ready": on and len(sc) >= need, "groups": groups,
-            "unfeatured": len(sc) - len(featured), "retention": retention_summary(retention_rows(rows)), "retention_status": curve_status(), "findings": findings, "top": [_slim(r) for r in order[:3]], "bottom": [_slim(r) for r in order[-3:][::-1]] if len(order) > 3 else []}
+    try:
+        found = learning.analyze(rows, DIMS)
+    except Exception as e:                                  # the numbers must never break the dashboard
+        print(f"[analytics] insights failed ({type(e).__name__}: {e})")
+        found = []
+    return {"videos": len(rows), "scored": len(sc), "provisional": sum(1 for r in rows if r.get("provisional")), "needed": need, "learning": on, "ready": on and len(sc) >= need,
+            "groups": groups, "unfeatured": len(sc) - len(featured), "retention": retention_summary(retention_rows(rows)), "retention_status": curve_status(),
+            "findings": found, "top": [_slim(r) for r in order[:3]], "bottom": [_slim(r) for r in order[-3:][::-1]] if len(order) >= 6 else []}
 
 
 # ───────────── what the assistant takes from it ─────────────
@@ -498,27 +492,26 @@ def _explore() -> float:
 
 
 def preferred_kind() -> str | None:
-    """The kind of mystery that did best, or None (not enough data, learning off, or this pick is an exploration)."""
-    rows = dataset()
-    if not _ready(rows) or random.random() < _explore():
-        return None
-    gs = [g for g in _groups(_scored(rows), lambda r: r["kind"]) if g["n"] >= 2]
-    return gs[0]["value"] if gs and (len(gs) < 2 or gs[0]["perf"] - gs[-1]["perf"] >= 0.1) else None
-
-
-def weights() -> dict | None:
-    """Score per hook formula and ending formula, for hooks.pick."""
+    """The kind of mystery the evidence favours, or None: not enough data, learning off, an exploration pick, or only variety (the niche's own rotation then decides).
+    Only MEDIUM/HIGH insights about kinds can favour one (learning.choose_kind), and the last two kinds are never repeated."""
+    from . import learning
     rows = dataset()
     if not _ready(rows):
         return None
-    sc, w = _scored(rows), {"hooks": {}, "ends": {}}
-    for field, key, pool in (("hook_type", "hooks", hooks.HOOKS), ("end_type", "ends", hooks.ENDINGS)):
-        g: dict = {}
-        for r in sc:
-            if r.get(field) in pool:
-                g.setdefault(r[field], []).append(r["perf"])
-        w[key] = {k: sum(v) / len(v) for k, v in g.items() if len(v) >= 2}
-    return w if (w["hooks"] or w["ends"]) else None
+    recent = [kind_of(r[0]) for r in store.db().execute("SELECT topic FROM jobs ORDER BY id DESC LIMIT 10")]
+    kinds = ["unsolved", "vanished", "hoax", "code", "theft"]
+    kind, why = learning.choose_kind(rows, recent, kinds, seed=len(rows) + int(time.time() // 3600))
+    print(f"[learning] topic kind: {kind} ({why})")
+    return kind if why.startswith("weighted by evidence: ") else None
+
+
+def weights() -> dict | None:
+    """Score per hook formula and ending formula, for hooks.pick (shrunk towards the channel average; rarely tried formulas get an exploration bonus)."""
+    from . import learning
+    rows = dataset()
+    if not _ready(rows):
+        return None
+    return learning.formula_weights(rows, list(hooks.HOOKS), list(hooks.ENDINGS))
 
 
 def _name(r: dict) -> str:
@@ -526,38 +519,48 @@ def _name(r: dict) -> str:
     return f"{r['topic']} ({'' if pct is None else format(pct, '.0f') + '% watched, '}{v} views)"
 
 
+def _traits(rs: list[dict]) -> str:
+    n = len(rs)
+    pc = lambda k: round(100 * sum(1 for r in rs if r.get(k)) / n)
+    return f"{round(sum(r['hook_words'] for r in rs) / n)} words on average, {pc('hook_number')}% with a number, {pc('hook_contrast')}% with a contradiction, {pc('hook_question')}% a question"
+
+
 def hints(kind: str, rows: list[dict] | None = None) -> str:
-    """A few lines for the prompts of the AI steps: what worked on this channel. '' until there is enough data or when learning is off."""
+    """A few lines for the prompts of the AI steps. They describe CHARACTERISTICS and tendencies with their sample size, never texts to copy, and
+    only MEDIUM/HIGH insights are worded as something to follow; LOW ones are named as 'still being tested'. '' until there is data or when learning is off."""
     if os.getenv("LEARN", "1") == "0":
         return ""
+    from . import learning
     rows = dataset() if rows is None else rows
     sc = _scored(rows)
     if len(sc) < int(os.getenv("LEARN_MIN_VIDEOS", "8") or 8):
         return ""
-    ins = insights(rows)
-    order = sorted(sc, key=lambda r: -r["perf"])
-    top, bot, parts = order[:3], (order[-2:][::-1] if len(order) >= 6 else []), []
+    sure = learning.rules()
+    parts: list[str] = []
     if kind == "topic":
-        parts.append("What viewers did on this channel (its own YouTube data). Best: " + "; ".join(_name(r) for r in top) + "."
+        order = sorted(sc, key=lambda r: -r["perf"])
+        top, bot = order[:3], (order[-2:][::-1] if len(order) >= 8 else [])
+        parts.append("What viewers did on this channel (its own YouTube data, small sample, a tendency not a law). Held viewers best: " + "; ".join(_name(r) for r in top) + "."
                      + ((" Weakest: " + "; ".join(_name(r) for r in bot) + ".") if bot else ""))
-        by = next((g for g in ins["groups"] if g["key"] == "kind"), None)
-        if by:
-            parts.append("Score by kind of mystery: " + ", ".join(f"{v['value']} {v['perf']}" for v in by["values"]) + ".")
-        parts.append("Propose topics like the best ones and unlike the weakest, and keep some variety.")
+        parts += [f"Kind of mystery '{i['value']}' scored higher ({i['confidence']} evidence, {i['group_n']} videos)." for i in sure if i["dim"] == "kind"]
+        parts.append("Propose NEW topics that share what the best ones had (a concrete mystery, a strong visual), not the same cases again, and keep variety across kinds.")
     elif kind == "hook":
-        good, bad = [r for r in top if r.get("hook_line")], [r for r in bot if r.get("hook_line")]
-        if good:
-            parts.append("Hooks that held viewers on this channel: " + "; ".join(f"\"{r['hook_line']}\"" for r in good) + ".")
-        if bad:
-            parts.append("Hooks that did not: " + "; ".join(f"\"{r['hook_line']}\"" for r in bad) + ".")
-        parts += [f"{f['label']}: '{f['best']}' worked better than '{f['worst']}'." for f in ins["findings"] if f["group"] == "hook"]
+        n = len(sc)
+        third = max(3, n // 3)
+        order = sorted((r for r in sc if r.get("hook_line")), key=lambda r: -r["perf"])
+        if len(order) >= 2 * third:
+            parts.append(f"Hooks of the best-held videos: {_traits(order[:third])}. Hooks of the weakest: {_traits(order[-third:])}. (Small sample: a tendency.)")
+        parts += [f"{i['label']}: '{i['value']}' scored higher ({i['confidence']} evidence, {i['group_n']} vs {i['rest_n']} videos)." for i in sure if i["group"] == "hook"]
         if parts:
-            parts.append("Write the new hooks in the style of the ones that worked.")
+            parts.append("Use these characteristics, never copy or reword an earlier hook: every hook is new and about THIS story.")
     elif kind == "storyboard":
-        parts = [f"{f['label']}: '{f['best']}' kept viewers better than '{f['worst']}'." for f in ins["findings"] if f["group"] == "animation"]
+        parts = [f"{i['label']}: '{i['value']}' went with higher scores ({i['confidence']} evidence, {i['group_n']} vs {i['rest_n']} videos; correlation, other things changed too)."
+                 for i in sure if i["group"] == "animation"]
+        parts += [f"Viewers left faster than usual during {f['label'].lower()} = '{f['value']}' shots ({f['videos']} videos, {f['confidence']}): make those shots shorter or more eventful."
+                  for f in learning.items("shot") if f["confidence"] in ("MEDIUM", "HIGH") and f["direction"] == "leave faster"]
         if parts:
-            parts.insert(0, "What your viewers' retention says about the film style (follow it when it does not conflict with the story):")
-    return "\n".join(parts)[:900]
+            parts.insert(0, "What your viewers' retention says about the film style (tendencies; follow them when they do not conflict with the story):")
+    return "\n".join(parts)
 
 
 def lessons(n: int = 3) -> str:
@@ -611,3 +614,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

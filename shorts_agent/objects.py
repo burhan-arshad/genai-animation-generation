@@ -1,3 +1,4 @@
+
 """Which drawn object is meant, and is a drawing by the AI good enough to be shown.
 
 The storyboard AI names objects ("dancing shoes", "the old telegram", "a biplane") and may draw its own when the list has none. Two things made strange objects:
@@ -144,6 +145,33 @@ PHRASES = {"top hat": "hat", "pocket watch": "pocketwatch", "magnifying glass": 
 STOP = set("the a an of in on at to for and or with from old ancient large small big little tiny huge wooden golden gold silver rusty rusted broken mysterious strange vintage antique victorian dancing "
            "iron steel red blue green black white dark lost hidden secret famous original first last final torn burned burnt open closed empty full".split())
 
+SYN.update({
+    "iceberg": "iceberg ice glacier floe icefield",
+    "sled": "sled sledge sleigh toboggan",
+    "cairn": "cairn",
+    "anchor": "anchor",
+    "helm": "helm ships_wheel",
+    "whale": "whale orca",
+    "submarine": "submarine sub uboat",
+    "cannon": "cannon artillery",
+    "safe": "safe vault strongbox",
+    "typewriter": "typewriter",
+    "handcuffs": "handcuffs cuffs shackles manacles",
+    "microphone": "microphone mic",
+    "passport": "passport",
+    "backpack": "backpack rucksack knapsack satchel",
+    "dice": "dice die",
+    "trophy": "trophy cup",
+    "ouija": "ouija",
+    "balloon": "balloon",
+    "blimp": "blimp airship zeppelin dirigible",
+    "igloo": "igloo",
+    "camp_tent": "campsite",
+})
+PHRASES.update({"crystal ball": "crystal_ball", "hot air balloon": "balloon", "ship wheel": "helm", "ships wheel": "helm", "steering wheel": "helm", "expedition tent": "camp_tent",
+                "canvas tent": "camp_tent", "camp tent": "camp_tent", "polar tent": "camp_tent", "ouija board": "ouija", "iron safe": "safe", "bank vault": "safe", "dog sled": "sled",
+                "navy blimp": "blimp", "ghost ship": "ship", "tall ship": "ship", "sailing ship": "ship"})
+
 WORD: dict[str, str] = {}
 for _key, _words in SYN.items():
     for _w in _words.split():
@@ -179,10 +207,7 @@ def resolve(name: str, library: set[str] | frozenset[str]) -> tuple[str, float] 
     best: tuple[str, float] | None = None
     heads = [t for t in toks if t not in STOP] or toks
     for i, t in enumerate(reversed(heads)):                        # the last word of a name is its noun ("dancing shoes" -> shoes)
-        key, score = WORD.get(t), 0.92 - 0.1 * i
-        if not key:
-            m = difflib.get_close_matches(t, list(WORD), n=1, cutoff=0.86)
-            key, score = (WORD[m[0]], 0.78 - 0.1 * i) if m else (None, 0)
+        key, score = WORD.get(t), 0.92 - 0.1 * i                   # exact words only: a fuzzy match turned 'lock' into a clock, 'crater' into a crate and 'planet' into an airplane
         if key and key in library and (best is None or score > best[1]):
             best = (key, score)
     return best if best and best[1] >= 0.65 else None
@@ -259,3 +284,4 @@ def blueprint_quality(bp: dict) -> tuple[int, str]:
     if any(abs(p["x"]) > 58 or p["y"] < -8 or p["y"] > 140 for p in parts if p["shape"] not in ("poly", "line")):
         hit(15, "parts outside the box")
     return max(0, score), "; ".join(why)
+

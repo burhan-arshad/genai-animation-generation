@@ -1,3 +1,4 @@
+
 """Mystery series: ONE real case told as a mini-series of long episodes (about 7 minutes each, the same cast and objects in every episode,
 every episode ends on a real open question and the next one starts with 'previously').
   plan    : research -> the series plan (cast, places, episodes with their reveals and cliffhanger) -> one job per episode (kind 'episode')
@@ -22,6 +23,7 @@ from . import brand, filmboard as F, hooks, lang, niche, store, styles
 from .config import SKILL_DIR
 from .director import Timing
 from .gemini_voice import load_plan
+from .layout_guard import cut_words
 from .linecheck import ungrounded_names
 from .llm import BudgetExceeded, generate_structured
 from .retrieval import collect_evidence, wikipedia_facts
@@ -466,8 +468,8 @@ def write_episode(job: dict, project: Path) -> None:
     nxt_title = b["episodes"][n]["title"] if n < eps_n else ""
     sj["series"] = {"id": job["series_id"], "title": b["title"], "logline": b["logline"], "ep": n, "eps": eps_n, "ep_title": ep["title"],
                     "recap": recap[:300], "next_title": nxt_title}
-    sj["hook"] = {"type": "series", "text": ep["title"].upper()[:30], "end_type": "cliffhanger", "candidates": [],
-                  "end_question": (f"NEXT: {nxt_title}" if nxt_title else "WHAT DO YOU THINK?").upper()[:26]}
+    sj["hook"] = {"type": "series", "text": cut_words(ep["title"].upper(), 30), "end_type": "cliffhanger", "candidates": [],
+                  "end_question": cut_words((f"NEXT: {nxt_title}" if nxt_title else "WHAT DO YOU THINK?").upper(), 26)}
     (project / "script.json").write_text(json.dumps(sj, indent=2, ensure_ascii=False), encoding="utf-8")
     (project / "research.json").write_text(json.dumps({"topic": b["topic"], "style": st.key, "evidence": list(b["evidence"]) + list(extra.values()),
                                                        "lines": [{"text": l["text"], "evidence": l["evidence"], "numbers": l["numbers"], "pool": l["pool"]} for l in lines]},
@@ -874,3 +876,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
