@@ -1,0 +1,11 @@
+pydantic>=2
+python-dotenv
+httpx
+tzdata
+google-genai
+google-api-python-client
+google-auth-oauthlib
+fastapi
+uvicorn
+pillow
+pytest
