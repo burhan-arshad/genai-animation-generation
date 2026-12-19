@@ -22,6 +22,8 @@ export const PROP_MOVES = ['pop', 'rise', 'drop', 'slide_l', 'slide_r', 'grow', 
 const TD = 0.36;                                    // transition length
 const wx = (pct) => 600 + pct * 12;                  // stage percent -> world x (the stage is 1200 px wide, centred on x 1200)
 const DEPTH = [0.86, 1, 1.15];
+/** what a person holds is as big as a hand can show: about 150 px on its longest side, whatever the object's own size (a key and a crate were both drawn at 0.55 and a key or a book was a speck) */
+const heldScale = (nm, custom) => { const [w, h] = propSize(nm, custom); return clamp(150 / Math.max(w, h, 1), 0.4, 1.4); };
 const GROW = { push_in: 1.1, punch_in: 1.22, handheld: 1.02, drift: 1.03 };     // how much a camera move zooms in by the end of the shot: the framing leaves room for it, or people end up cut by the frame
 const FONT = (fs) => `900 ${fs}px Inter, Noto Nastaliq Urdu, Noto Sans Devanagari, Segoe UI, Nirmala UI, sans-serif`;
 const CAPTION_BAND = { x0: 0, x1: 1e9, y0: 1500, y1: 1700 };                     // the one-word captions (y 1590) in the tall frame
@@ -150,9 +152,12 @@ export function createFilm({ story, hero, makeCanvas }) {
     const st = { mood: f.mood, armL, armR, legs: a.legs === 'dance' ? 'dance' : f.moving ? (a.legs === 'run' ? 'run' : 'walk') : (a.legs || 'stand'), phase: t * (a.legs === 'dance' ? 7.5 : a.legs === 'run' && f.moving ? 13 : 9) + (a.legs === 'dance' ? ph : 0), lean: f.lean + (a.legs === 'dance' ? Math.sin(t * 3.75 + ph) * 6 : f.moving ? 0 : Math.sin(t * 0.8 + idle) * 0.8), accent: sp ? sp.accent : rs ? rs.accent * 0.6 : 0,
       headTilt: sway + (rs ? Math.sin(t * 1.1 + ph) * rs.energy * 2.4 : 0) + (f.talking ? (sp ? Math.sin(t * 2.2) * 1.1 + sp.accent * 1.6 * Math.sin(t * 1.3 + idle) : Math.sin(t * 3.1) * 2) : 0), headDy: -(talkBob + (rs ? rs.accent * 1.6 : 0)), t, blink: ((t + (a.who.length * 0.37)) % 3.3) < 0.13 ? 1 : 0,
       talk: f.talking ? (sp ? sp.open : 0.35 + 0.65 * Math.abs(Math.sin(t * 16 + a.who.length))) : 0, vis: sp ? sp.vis : '', look: gaze(a, t, idle),
-      onHand: (side, hx, hy) => { const nm = held[side]; if (!nm) return; g.save(); g.translate(hx, hy); if (f.face === 'l') g.scale(-1, 1); g.scale((a.held_s || 0.55) / U * (f.face === 'l' ? 1 : 1), (a.held_s || 0.55) / U); drawProp(g, nm, { t, text: a.held_text }, custom); g.restore(); } };
+      onHand: (side, hx, hy) => { const nm = held[side]; if (!nm) return; g.save(); g.translate(hx, hy); if (f.face === 'l') g.scale(-1, 1); const hs = a.held_s || heldScale(nm, custom); g.scale(hs / U, hs / U); drawProp(g, nm, { t, text: a.held_text }, custom); g.restore(); } };
     st.armL = typeof st.armL === 'object' ? st.armL : ARMS.down; st.armR = typeof st.armR === 'object' ? st.armR : ARMS.down;
+    const dark = set.time === 'night' || set.time === 'storm';                                   // a person on a dark background gets a cool rim light, so he does not melt into it
+    if (dark) { g.shadowColor = set.time === 'storm' ? 'rgba(190,205,230,.55)' : 'rgba(150,190,255,.6)'; g.shadowBlur = 16; }
     drawPerson(g, look, st);
+    if (dark) { g.shadowBlur = 0; g.shadowColor = 'transparent'; }
     if (f.emote) { g.save(); if (f.face === 'l') g.scale(-1, 1); drawEmote(g, f.emote.kind, f.emote.age); g.restore(); }
     g.restore();
   }

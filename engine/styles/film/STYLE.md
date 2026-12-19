@@ -39,7 +39,8 @@ Layout rules the engine keeps by itself: callouts are moved off faces and off ea
 
 ## Seeing the objects (no guessing)
 `python tools/dump_props.py` writes the object blueprints; serve `engine/styles/film/example` (`python -m http.server`) and open `tools/prop_gallery.html?kind=builtin&page=0` or `?kind=extra&page=2`: every ready-made object, drawn by the real engine.
-`shorts_agent/objectlib2.py` holds objects a mystery channel needs (iceberg, sled, cairn, anchor, helm, whale, submarine, cannon, safe, typewriter, handcuffs, microphone, passport, backpack, dice, trophy, ouija, crystal ball, balloon, blimp, igloo, camp tent).
+`shorts_agent/objectlib2.py` holds 53 objects a mystery channel needs: sea and cold (iceberg, sled, cairn, anchor, helm, whale, submarine, shipwreck, lifebuoy, igloo, camp tent, mountain), crime and evidence (safe, handcuffs, padlock, dagger, badge, folder, telegraph key, tape recorder, typewriter, passport, flashlight, searchlight, binoculars, flask), the supernatural (ghost, ouija, crystal ball, haunted house, dead tree, bones, mummy, sarcophagus), history (cannon, pickaxe, mine entrance, mine cart, stone circle, runestone, Phaistos disc, trophy, dice), and the modern age (television, microphone, megaphone, radio mast, bicycle, balloon, blimp, parachute, meteor, backpack).
+What a person holds is drawn about 150 px on its longest side (`heldScale` in film.js): a key, a book or a letter used to be a speck. People on a night or storm set get a cool rim light, so they do not melt into the dark.
 The ship is a three-masted sailing ship; with people on it the layout guard makes it big (1.6x) and the crew smaller (0.8x). An object whose name is not in the library is never turned into a similar-looking one (`lock` was a clock): it becomes a drawn custom object or a labelled sign.
 Blueprint objects used to lose the top of their drawing (the sprite box was 0.8 of their height): fixed in `props.js` (`finished`).
 

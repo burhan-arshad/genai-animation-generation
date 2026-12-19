@@ -7,7 +7,7 @@ SHAPES = {"rect", "circle", "ellipse", "poly", "line", "text"}
 
 
 def test_every_new_object_is_in_the_film_and_well_formed():
-    assert len(objectlib2.NEW_PROPS) >= 20
+    assert len(objectlib2.NEW_PROPS) >= 50
     for name, bp in objectlib2.NEW_PROPS.items():
         assert name in F.EXTRA_PROPS and bp["span"] > 0 and bp["parts"]
         for q in bp["parts"]:
@@ -27,13 +27,24 @@ def test_the_drawings_are_good_enough_for_the_quality_check():
 
 
 def test_a_name_is_never_turned_into_a_similar_looking_wrong_object():
-    for word in ("lock", "crater", "planet"):                                # they used to become a clock, a crate and an airplane
+    for word in ("crater", "planet"):                                         # they used to become a crate and an airplane
         assert objects.resolve(word, LIB) is None, word
+    assert objects.resolve("lock", LIB)[0] == "padlock"                       # and a lock was a clock
 
 
 def test_the_new_objects_are_found_by_the_words_of_a_story():
     for word, obj in {"iceberg": "iceberg", "sledge": "sled", "dog sled": "sled", "submarine": "submarine", "uboat": "submarine", "vault": "safe", "airship": "blimp",
                       "rucksack": "backpack", "manacles": "handcuffs", "crystal ball": "crystal_ball", "ship wheel": "helm", "expedition tent": "camp_tent"}.items():
+        r = objects.resolve(word, LIB)
+        assert r and r[0] == obj, (word, r)
+
+
+def test_the_words_of_mystery_stories_find_their_objects():
+    want = {"ghost": "ghost", "spirit": "ghost", "bones": "bones", "skeleton": "bones", "dagger": "dagger", "knife": "dagger", "tv": "television", "mummy": "mummy", "wreck": "shipwreck",
+            "lock": "padlock", "binoculars": "binoculars", "flask": "flask", "everest": "mountain", "meteorite": "meteor", "stonehenge": "stone_circle", "tape recorder": "tape_recorder",
+            "police badge": "badge", "haunted house": "haunted_house", "bike": "bicycle", "dossier": "folder", "sword": "sword", "campfire": "fire", "skull": "skull", "lifebelt": "lifebuoy",
+            "parachute": "parachute", "mine cart": "mine_cart", "phaistos disc": "disc", "runestone": "runestone", "telegraph": "telegraph_key", "megaphone": "megaphone"}
+    for word, obj in want.items():
         r = objects.resolve(word, LIB)
         assert r and r[0] == obj, (word, r)
 
